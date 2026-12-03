@@ -1,8 +1,6 @@
 // Export renderer: bead chart PNG with color legend
 import { COLORS, COLOR_MAP } from "./colors.js";
 
-const TITLE_LOGO = "logo.png";
-
 function loadImage(src) {
   return new Promise(res => { const i = new Image(); i.crossOrigin = "Anonymous"; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 }
@@ -27,7 +25,7 @@ function sortIds(ids, counts, sortBy) {
  */
 export async function renderExport(grid, opts) {
   const { resolution = "2K", showAuthor = false, author = "", watermark = false, wmText = "", showNumbers = true, showGrid = true, gridFreq = 0, showShadow = false, showCoordinates = true, showQR = false, qrText = "", sortBy = "count" } = opts;
-  const logo = await loadImage(TITLE_LOGO);
+  const logo = await loadImage("asset:logo");
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   const counts = countColors(grid);

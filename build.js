@@ -3,6 +3,9 @@
 const fs = require("fs"), path = require("path");
 const ROOT = __dirname, SRC = path.join(ROOT, "src");
 const ORDER = ["shared.js", "colors.js", "doc.js", "exporter.js", "ui.js", "icons.js", "state.js", "canvas.js", "dialogs.js", "app.js", "main.js"];
+// Assets referenced from JS as "asset:name" are inlined as data URLs (the page runs from file://, where separate files are blocked).
+const ASSETS = { logo: "public/logo.png" };
+const assetData = Object.fromEntries(Object.entries(ASSETS).map(([k, f]) => [k, "data:image/png;base64," + fs.readFileSync(path.join(ROOT, f)).toString("base64")]));
 
 function analyze(code) {
   const names = new Set(), deps = new Map(); // local name -> { ns, target } or { named, target }
@@ -19,6 +22,7 @@ const mods = ORDER.map(file => {
   const raw = fs.readFileSync(path.join(SRC, file), "utf8");
   const info = analyze(raw);
   let body = raw;
+  body = body.replace(/"asset:([\w-]+)"/g, (_, k) => { if (!assetData[k]) throw new Error("unknown asset " + k); return JSON.stringify(assetData[k]); });
   body = body.replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "");
   body = body.replace(/^export\s+(?=(const|let|var|function|class|async function)\b)/gm, "");
   body = body.replace(/^export\s*\{[^}]*\};?\s*$/gm, "");

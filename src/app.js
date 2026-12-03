@@ -32,7 +32,7 @@ export function App(s) {
 
 function TopBar(s) {
   return h("header", { class: "topbar" },
-    h("div", { class: "brand" }, h("img", { src: "logo.png", alt: "美旗星" }), h("b", null, "美旗星拼豆"), h("span", { class: "sub" }, "离线版")),
+    h("div", { class: "brand" }, h("img", { src: "asset:logo", alt: "美旗星" }), h("b", null, "美旗星拼豆"), h("span", { class: "sub" }, "离线版")),
     h("div", { class: "vsep" }),
     Btn("新建", "plus", () => storeRef.set(st => A.openDialog(st, { type: "new" }))),
     Btn("打开", "open", () => openFile(".json,application/json,image/png", async f => {
