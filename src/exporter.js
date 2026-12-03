@@ -1,8 +1,7 @@
 // Export renderer: bead chart PNG with color legend
 import { COLORS, COLOR_MAP } from "./colors.js";
 
-const TITLE_LOGO = "https://img.alicdn.com/imgextra/i1/54583634/O1CN01RQ0Ti91ciQPZ2JaqN_!!54583634.png";
-const BRAND_RED = "#dd3527";
+const TITLE_LOGO = "logo.png";
 
 function loadImage(src) {
   return new Promise(res => { const i = new Image(); i.crossOrigin = "Anonymous"; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
@@ -61,12 +60,12 @@ export async function renderExport(grid, opts) {
 
   canvas.width = W; canvas.height = H;
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = BRAND_RED; ctx.fillRect(0, 0, W, headerH);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, headerH);
+  if (logo) { const lh = headerH * .7, lw = lh * logo.naturalWidth / logo.naturalHeight; ctx.drawImage(logo, W * .02, (headerH - lh) / 2, lw, lh); }
   if (showAuthor && author.trim()) {
-    ctx.fillStyle = "#ffffff"; ctx.font = `normal ${Math.round(headerH * .35)}px "Microsoft YaHei", sans-serif`;
-    ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(`DESIGN BY: ${author.trim()}`, W - W * .03, headerH / 2 + headerH * .03);
+    ctx.fillStyle = "#4b5563"; ctx.font = `normal ${Math.round(headerH * .35)}px "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(`DESIGN BY: ${author.trim()}`, W - W * .03, headerH / 2);
   }
-  if (logo) { const lw = W * .2, lh = lw * logo.naturalHeight / logo.naturalWidth; ctx.drawImage(logo, W * .02, (headerH - lh) / 2, lw, lh); }
 
   if (showShadow) {
     const sc = document.createElement("canvas"); sc.width = drawW; sc.height = drawH;
@@ -108,7 +107,7 @@ export async function renderExport(grid, opts) {
   if (hasLegend) {
     const ty = oy + drawH + legendTitleH;
     ctx.fillStyle = "#7d7d7d"; ctx.font = `300 ${titleFs}px "Microsoft YaHei", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.fillText(`MARD：${total} 颗`, W / 2, ty);
+    ctx.fillText(`美旗星：${total} 颗`, W / 2, ty);
     const ly = ty + titleBlock;
     const n = Math.min(perRow, ids.length), lw = n * swatch + (n - 1) * gapX, lx = (W - lw) / 2;
     ids.forEach((id, i) => {

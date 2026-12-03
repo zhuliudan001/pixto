@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>MARD 拼豆助手 · 离线版</title>
+<title>美旗星拼豆 · 离线版</title>
 <style>
 :root{--bg:#f3f4f6;--panel:#fff;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent2:#1d4ed8;--warn:#d97706;--danger:#dc2626;--r:8px;--shadow:0 1px 3px rgba(0,0,0,.08),0 4px 16px rgba(0,0,0,.06)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -927,8 +927,7 @@ return { VERSION, emptyGrid, createDocument, cloneGrid, cloneLayer, cloneDoc, gr
 const __m3 = (function (COLORS, COLOR_MAP) {
 // Export renderer: bead chart PNG with color legend
 
-const TITLE_LOGO = "https://img.alicdn.com/imgextra/i1/54583634/O1CN01RQ0Ti91ciQPZ2JaqN_!!54583634.png";
-const BRAND_RED = "#dd3527";
+const TITLE_LOGO = "logo.png";
 
 function loadImage(src) {
   return new Promise(res => { const i = new Image(); i.crossOrigin = "Anonymous"; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
@@ -987,12 +986,12 @@ async function renderExport(grid, opts) {
 
   canvas.width = W; canvas.height = H;
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = BRAND_RED; ctx.fillRect(0, 0, W, headerH);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, headerH);
+  if (logo) { const lh = headerH * .7, lw = lh * logo.naturalWidth / logo.naturalHeight; ctx.drawImage(logo, W * .02, (headerH - lh) / 2, lw, lh); }
   if (showAuthor && author.trim()) {
-    ctx.fillStyle = "#ffffff"; ctx.font = `normal ${Math.round(headerH * .35)}px "Microsoft YaHei", sans-serif`;
-    ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(`DESIGN BY: ${author.trim()}`, W - W * .03, headerH / 2 + headerH * .03);
+    ctx.fillStyle = "#4b5563"; ctx.font = `normal ${Math.round(headerH * .35)}px "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(`DESIGN BY: ${author.trim()}`, W - W * .03, headerH / 2);
   }
-  if (logo) { const lw = W * .2, lh = lw * logo.naturalHeight / logo.naturalWidth; ctx.drawImage(logo, W * .02, (headerH - lh) / 2, lw, lh); }
 
   if (showShadow) {
     const sc = document.createElement("canvas"); sc.width = drawW; sc.height = drawH;
@@ -1034,7 +1033,7 @@ async function renderExport(grid, opts) {
   if (hasLegend) {
     const ty = oy + drawH + legendTitleH;
     ctx.fillStyle = "#7d7d7d"; ctx.font = `300 ${titleFs}px "Microsoft YaHei", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.fillText(`MARD：${total} 颗`, W / 2, ty);
+    ctx.fillText(`美旗星：${total} 颗`, W / 2, ty);
     const ly = ty + titleBlock;
     const n = Math.min(perRow, ids.length), lw = n * swatch + (n - 1) * gapX, lx = (W - lw) / 2;
     ids.forEach((id, i) => {
@@ -2320,7 +2319,7 @@ function App(s) {
 
 function TopBar(s) {
   return h("header", { class: "topbar" },
-    h("div", { class: "brand" }, h("span", null, "MARD"), h("b", null, "拼豆助手"), h("span", { class: "sub" }, "离线版")),
+    h("div", { class: "brand" }, h("img", { src: "logo.png", alt: "美旗星" }), h("b", null, "美旗星拼豆"), h("span", { class: "sub" }, "离线版")),
     h("div", { class: "vsep" }),
     Btn("新建", "plus", () => storeRef.set(st => A.openDialog(st, { type: "new" }))),
     Btn("打开", "open", () => openFile(".json,application/json,image/png", async f => {

@@ -49,7 +49,7 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>MARD 拼豆助手 · 离线版</title>
+<title>美旗星拼豆 · 离线版</title>
 <style>
 ${css}
 </style>
