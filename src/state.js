@@ -135,7 +135,8 @@ export function paintShape(s, mode, x0, y0, x1, y1, id) {
 }
 
 export function deleteColorEverywhere(s, id) {
-  return applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === id ? null : c)) }) }));
+  const next = applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === id ? null : c)) }) }));
+  return next === s ? toast(s, `没有可删除的 ${id}（仅存在于锁定图层）`, "warn") : toast(next, `已删除全部 ${id}`, "ok");
 }
 export function replaceColorEverywhere(s, from, to) {
   return applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === from ? to : c)) }) }));

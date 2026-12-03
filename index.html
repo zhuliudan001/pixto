@@ -1508,7 +1508,8 @@ function paintShape(s, mode, x0, y0, x1, y1, id) {
 }
 
 function deleteColorEverywhere(s, id) {
-  return applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === id ? null : c)) }) }));
+  const next = applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === id ? null : c)) }) }));
+  return next === s ? toast(s, `没有可删除的 ${id}（仅存在于锁定图层）`, "warn") : toast(next, `已删除全部 ${id}`, "ok");
 }
 function replaceColorEverywhere(s, from, to) {
   return applyDoc(s, d => ({ ...d, layers: d.layers.map(l => l.locked ? l : { ...l, grid: l.grid.map(row => row.map(c => c === from ? to : c)) }) }));
@@ -1953,7 +1954,7 @@ function setupCanvas(canvas, store) {
     }
       case "eyedropper": { const flat = D.flatten(s.history.present), id = flat[cell.y]?.[cell.x]; if (id) { store.set(st => A.setColor(st, id)); store.set(st => A.toast(st, `已吸取 ${id}`, "ok")); } drag = null; break; }
       case "replace": { const flat = D.flatten(s.history.present), from = flat[cell.y]?.[cell.x]; if (from) store.set(st => A.replaceColorEverywhere(st, from, st.colorId)); drag = null; break; }
-      case "deleteColor": { const flat = D.flatten(s.history.present), id = flat[cell.y]?.[cell.x]; if (id) { store.set(st => A.deleteColorEverywhere(st, id)); store.set(st => A.toast(st, `已删除全部 ${id}`, "ok")); } else store.set(st => A.toast(st, "该位置没有珠子", "warn")); drag = null; break; }
+      case "deleteColor": { const flat = D.flatten(s.history.present), id = flat[cell.y]?.[cell.x]; if (id) store.set(st => A.deleteColorEverywhere(st, id)); else store.set(st => A.toast(st, "该位置没有珠子", "warn")); drag = null; break; }
     }
     if (drag && drag.kind === "pan" && e.button === 2) drag.ctx = true;
   }
@@ -2513,7 +2514,7 @@ function StatusBar(s, doc, used) {
   );
 }
 function Toast(t) {
-  return h("div", { key: t.id, class: "toast " + (t.kind || "info"), onClick: () => storeRef.set(A.clearToast) }, t.msg);
+  return h("div", { key: t.id, class: "toast " + (t.kind || "info"), onClick: () => storeRef.set(A.clearToast), ref: el => { if (el && !el._t) { el._t = setTimeout(() => { el._t = null; storeRef.set(A.clearToast); }, 2500); } } }, t.msg);
 }
 function Confirm(s) {
   return h("div", { class: "overlay", onClick: () => storeRef.set(st => A.answerConfirm(st, false)) },

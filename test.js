@@ -62,6 +62,20 @@ const URL = "file:///D:/开发/pixto/index.html";
   await page.locator(".tbtn", { hasText: "拼装" }).first().click(); await page.waitForTimeout(100);
   assert.strictEqual(await page.locator(".asm").count(), 1, "assembly panel");
 
+  // 9. delete-color tool removes every bead of that colour across layers
+  await page.locator(".tbtn", { hasText: "设计" }).first().click(); await page.waitForTimeout(100);
+  const pt26 = (x, y) => { const c = 0.68 * 20; return [board.x + (board.width - 26 * c) / 2 + (x + .5) * c, board.y + (board.height - 26 * c) / 2 + (y + .5) * c]; };
+  await page.keyboard.press("b"); await page.waitForTimeout(50);
+  for (const [x, y] of [[3, 3], [4, 4], [6, 6]]) { await page.mouse.click(...pt26(x, y)); await page.waitForTimeout(80); }
+  await page.locator(".pane-h .icon-btn[title='新建图层']").click(); await page.waitForTimeout(100);
+  for (const [x, y] of [[7, 7], [8, 8]]) { await page.mouse.click(...pt26(x, y)); await page.waitForTimeout(80); }
+  assert.strictEqual((await doc()).layers.length, 2, "2 layers");
+  await page.keyboard.press("d"); await page.waitForTimeout(50);
+  await page.mouse.click(...pt26(7, 7)); await page.waitForTimeout(80);
+  assert.strictEqual(await count(), 0, "delete-color removed all beads");
+  assert.ok(/已删除全部/.test(await page.evaluate(() => document.querySelector(".toast")?.textContent || "")), "toast shown");
+  await page.waitForTimeout(2800);
+  assert.strictEqual(await page.locator(".toast").count(), 0, "toast auto-dismiss");
   assert.deepStrictEqual(errors, [], "console errors: " + JSON.stringify(errors));
   console.log("ALL PASS");
   await browser.close();

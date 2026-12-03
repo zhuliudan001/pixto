@@ -227,7 +227,7 @@ function StatusBar(s, doc, used) {
   );
 }
 function Toast(t) {
-  return h("div", { key: t.id, class: "toast " + (t.kind || "info"), onClick: () => storeRef.set(A.clearToast) }, t.msg);
+  return h("div", { key: t.id, class: "toast " + (t.kind || "info"), onClick: () => storeRef.set(A.clearToast), ref: el => { if (el && !el._t) { el._t = setTimeout(() => { el._t = null; storeRef.set(A.clearToast); }, 2500); } } }, t.msg);
 }
 function Confirm(s) {
   return h("div", { class: "overlay", onClick: () => storeRef.set(st => A.answerConfirm(st, false)) },
