@@ -107,31 +107,10 @@ export function paintCells(s, cells) {
     if (g[y][x] !== (id || null)) { g[y][x] = id || null; changed = true; }
   }
   if (!changed) return s;
-  const write = d => D.writeActiveGrid({ ...d, layers: d.layers.map(l => l.id !== layer.id ? { ...l, grid: g } : l) }, g);
+  const write = d => D.writeActiveGrid(d, g);
   // during a stroke (pending snapshot held) mutate present in place; endStroke commits the whole stroke as one history entry
   if (s.history.pending) return { ...s, history: { ...s.history, present: write(s.history.present) } };
   return applyDoc(s, write);
-}
-
-export function paintLine(s, x0, y0, x1, y1, id) {
-  const cells = [];
-  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-  let err = dx + dy, x = x0, y = y0;
-  for (;;) { cells.push({ x, y, id }); if (x === x1 && y === y1) break; const e2 = 2 * err; if (e2 >= dy) { err += dy; x += sx; } if (e2 <= dx) { err += dx; y += sy; } }
-  return paintCells(s, cells);
-}
-
-export function paintShape(s, mode, x0, y0, x1, y1, id) {
-  const cells = [], minX = Math.min(x0, x1), maxX = Math.max(x0, x1), minY = Math.min(y0, y1), maxY = Math.max(y0, y1);
-  if (mode === "rect") { for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) if (y === minY || y === maxY || x === minX || x === maxX) cells.push({ x, y, id }); }
-  else {
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, rx = (maxX - minX) / 2 + .25, ry = (maxY - minY) / 2 + .25;
-    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
-      const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
-      if (rx === 0 || ry === 0 ? d <= 1 : d <= 1 && d >= Math.max(0, 1 - (2.2 / Math.min(rx, ry)))) cells.push({ x, y, id });
-    }
-  }
-  return paintCells(s, cells);
 }
 
 export function deleteColorEverywhere(s, id) {
@@ -194,7 +173,7 @@ export function selectionBounds(sel) {
 
 export function copySelection(s, cut = false) {
   if (!s.selection) return s;
-  const doc = docOf(s), b = selectionBounds(s.selection);
+  const doc = docOf(s), layer = D.activeLayer(doc), b = selectionBounds(s.selection);
   const flat = D.flatten(doc);
   const clip = { w: b.w, h: b.h, cells: Array.from({ length: b.h }, (_, y) => Array.from({ length: b.w }, (_, x) => flat[b.y + y][b.x + x])) };
   let next = { ...s, clipboard: clip };
@@ -243,7 +222,7 @@ export function flipSelection(s, axis) {
     const sx = b.x + (axis === "h" ? b.w - 1 - x : x), sy = b.y + (axis === "v" ? b.h - 1 - y : y);
     g[b.y + y][b.x + x] = s.selection[sy]?.[sx] ? flat[sy][sx] : layer.grid[b.y + y][b.x + x];
   }
-  return applyDoc(s, d => D.writeActiveGrid({ ...d, layers: d.layers.map(l => l.id !== layer.id ? l : { ...l, grid: g }) }, g));
+  return applyDoc(s, d => D.writeActiveGrid(d, g));
 }
 export function fillSelection(s, id) {
   if (!s.selection) return s;

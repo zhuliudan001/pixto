@@ -178,7 +178,7 @@ export function setupCanvas(canvas, store) {
     if (s.mirrorH && s.mirrorV) out.push({ x: d.width - 1 - cell.x, y: d.height - 1 - cell.y });
     return out;
   }
-  function paintAt(cell, first) {
+  function paintAt(cell) {
     store.set(st => A.paintCells(st, paintCellsAt(cell)));
   }
   function paintCellsAt(cell) {
@@ -234,7 +234,7 @@ export function setupCanvas(canvas, store) {
     switch (s.tool) {
       case "hand": drag = { kind: "pan", sx: p.x, sy: p.y, px: view.panX, py: view.panY, moved: false }; break;
       case "pen": case "eraser":
-        if (s.brushMode === "free") { store.set(st => A.beginStroke(st)); paintAt(cell, true); drag = { kind: "paint", last: cell, erase: s.tool === "eraser" }; }
+        if (s.brushMode === "free") { store.set(st => A.beginStroke(st)); paintAt(cell); drag = { kind: "paint", last: cell, erase: s.tool === "eraser" }; }
         else drag = { kind: "shape", start: cell };
         break;
       case "fill": {
@@ -244,8 +244,8 @@ export function setupCanvas(canvas, store) {
         if (target === id) { drag = null; break; }
         const g = D.cloneGrid(layer.grid), W = layer.grid[0].length, H = layer.grid.length, stack = [[cell.x, cell.y]], seen = new Set();
         while (stack.length) { const [x, y] = stack.pop(), k = `${x},${y}`; if (seen.has(k) || x < 0 || y < 0 || x >= W || y >= H) continue; seen.add(k); if ((flat[y]?.[x] ?? null) !== target) continue; g[y][x] = id; stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]); }
-        const cells = [...seen].filter(k => { const [x, y] = k.split(",").map(Number); return g[y][x] === id; });
-        if (cells.length) { store.set(st => A.beginStroke(st)); store.set(st => A.paintCells(st, cells.map(k => { const [x, y] = k.split(",").map(Number); return { x, y, id }; }))); store.set(st => A.endStroke(st)); }
+        const cells = [...seen].map(k => k.split(",").map(Number)).filter(([x, y]) => g[y][x] === id).map(([x, y]) => ({ x, y, id }));
+        if (cells.length) { store.set(st => A.beginStroke(st)); store.set(st => A.paintCells(st, cells)); store.set(st => A.endStroke(st)); }
         drag = null; break;
       }
       case "select": {

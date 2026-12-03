@@ -76,6 +76,16 @@ const URL = "file:///D:/开发/pixto/index.html";
   assert.ok(/已删除全部/.test(await page.evaluate(() => document.querySelector(".toast")?.textContent || "")), "toast shown");
   await page.waitForTimeout(2800);
   assert.strictEqual(await page.locator(".toast").count(), 0, "toast auto-dismiss");
+  // 10. painting stays on the active layer; cut clears only the active layer
+  await page.keyboard.press("b"); await page.waitForTimeout(50);
+  for (const [x, y] of [[3, 3], [4, 3], [5, 3]]) { await page.mouse.click(...pt26(x, y)); await page.waitForTimeout(60); }
+  const activeId = await page.evaluate(() => JSON.parse(localStorage.getItem("pixto.doc")).activeLayerId), l2 = (await doc()).layers.findIndex(l => l.id === activeId);
+  assert.strictEqual((await doc()).layers[l2].grid.flat().filter(Boolean).length, 3, "3 beads on active layer");
+  assert.strictEqual((await doc()).layers[1 - l2].grid.flat().filter(Boolean).length, 0, "nothing painted on the other layer");
+  await page.keyboard.press("s"); await page.mouse.click(...pt26(4, 3)); await page.waitForTimeout(80);
+  await page.keyboard.press("Control+x"); await page.waitForTimeout(100);
+  assert.strictEqual(await count(), 0, "cut removed the 3 beads");
+  assert.strictEqual(await page.locator(".layer").count(), 2, "still 2 layers after cut");
   assert.deepStrictEqual(errors, [], "console errors: " + JSON.stringify(errors));
   console.log("ALL PASS");
   await browser.close();
