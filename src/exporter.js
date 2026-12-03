@@ -216,7 +216,8 @@ function makeQr(text, size) {
 export async function downloadBlob(blob, name) {
   // Phones: the share sheet is the reliable path (iOS Safari ignores `download`); desktop keeps the plain download.
   const file = new File([blob], name, { type: blob.type });
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  const touch = window.matchMedia("(hover: none) and (pointer: coarse)").matches; // Windows exposes Web Share too — only use it on real touch devices
+  if (touch && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; } }
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; a.style.display = "none"; document.body.appendChild(a); a.click();
   setTimeout(() => { document.body.contains(a) && document.body.removeChild(a); setTimeout(() => URL.revokeObjectURL(url), 30000); }, 500);
