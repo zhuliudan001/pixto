@@ -1,0 +1,12 @@
+{
+  "name": "pixto",
+  "private": true,
+  "description": "MARD 拼豆助手离线复刻（纯 HTML + Canvas 单文件）",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2"
+  }
+}
