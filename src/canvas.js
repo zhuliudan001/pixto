@@ -254,6 +254,7 @@ export function setupCanvas(canvas, store) {
     }
       case "eyedropper": { const flat = D.flatten(s.history.present), id = flat[cell.y]?.[cell.x]; if (id) { store.set(st => A.setColor(st, id)); store.set(st => A.toast(st, `已吸取 ${id}`, "ok")); } drag = null; break; }
       case "replace": { const flat = D.flatten(s.history.present), from = flat[cell.y]?.[cell.x]; if (from) store.set(st => A.replaceColorEverywhere(st, from, st.colorId)); drag = null; break; }
+      case "deleteColor": { const flat = D.flatten(s.history.present), id = flat[cell.y]?.[cell.x]; if (id) { store.set(st => A.deleteColorEverywhere(st, id)); store.set(st => A.toast(st, `已删除全部 ${id}`, "ok")); } else store.set(st => A.toast(st, "该位置没有珠子", "warn")); drag = null; break; }
     }
     if (drag && drag.kind === "pan" && e.button === 2) drag.ctx = true;
   }
