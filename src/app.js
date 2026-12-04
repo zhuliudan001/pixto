@@ -21,6 +21,7 @@ export function App(s) {
         s.hoverCell ? h("div", { class: "hint" }, `${s.hoverCell.x}, ${s.hoverCell.y}`) : null,
       ),
       s.mode === "assembly" ? AssemblyPanel(s, doc, used) : ColorPanel(s, doc, used),
+      s.layerPanelOpen || s.colorPanelOpen ? h("div", { class: "scrim", onClick: () => setOpt(st => ({ ...st, layerPanelOpen: window.innerWidth > 900, colorPanelOpen: window.innerWidth > 900 })) }) : null,
     ),
     StatusBar(s, doc, used),
     s.toast ? Toast(s.toast) : null,
