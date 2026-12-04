@@ -2219,18 +2219,24 @@ function CropDialog(s) {
 }
 
 // ---------- resize ----------
+let rz = { w: 0, h: 0 };
 function ResizeDialog(s) {
   const doc = s.history.present;
+  if (!rz.w) rz = { w: doc.width, h: doc.height };
+  const ratio = doc.width / doc.height;
+  const setW = v => { rz = { w: v, h: clamp(Math.round(v / ratio), 1, 200) }; setOpt(st => st); };
+  const setH = v => { rz = { w: clamp(Math.round(v * ratio), 1, 200), h: v }; setOpt(st => st); };
   return h("div", { style: "display:contents" },
     Head("调整图纸尺寸"),
     h("div", { class: "dlg-b" },
       h("div", { class: "grid2" },
-        Field("宽度（格）", h("input", { type: "number", min: 1, max: 200, value: doc.width, onInput: e => setOpt(st => A.resizeDoc(st, clamp(+e.target.value || 1, 1, 200), st.history.present.height)) })),
-        Field("高度（格）", h("input", { type: "number", min: 1, max: 200, value: doc.height, onInput: e => setOpt(st => A.resizeDoc(st, st.history.present.width, clamp(+e.target.value || 1, 1, 200))) })),
+        Field("宽度（格）", h("input", { type: "number", min: 1, max: 200, value: rz.w, onInput: e => setW(clamp(+e.target.value || 1, 1, 200)) })),
+        Field("高度（格）", h("input", { type: "number", min: 1, max: 200, value: rz.h, onInput: e => setH(clamp(+e.target.value || 1, 1, 200)) })),
       ),
       h("div", { class: "note" }, "已有内容居中保留，新增区域为空。此操作会重置撤销历史。"),
     ),
-    Foot(h("button", { class: "tbtn primary", onClick: close }, "完成")),
+    Foot(h("button", { class: "tbtn", onClick: () => { rz = { w: 0, h: 0 }; close(); } }, "取消"),
+        h("button", { class: "tbtn primary", onClick: () => { const { w, h: hh } = rz; rz = { w: 0, h: 0 }; setOpt(st => A.resizeDoc(st, w, hh)); } }, "完成")),
   );
 }
 
