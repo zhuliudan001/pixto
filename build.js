@@ -2,7 +2,7 @@
 // Each module becomes an IIFE returning its exports, so top-level names never collide.
 const fs = require("fs"), path = require("path");
 const ROOT = __dirname, SRC = path.join(ROOT, "src");
-const ORDER = ["shared.js", "colors.js", "doc.js", "exporter.js", "ui.js", "icons.js", "state.js", "canvas.js", "dialogs.js", "app.js", "main.js"];
+const ORDER = ["shared.js", "colors.js", "api.js", "doc.js", "exporter.js", "ui.js", "icons.js", "state.js", "canvas.js", "dialogs.js", "app.js", "main.js"];
 // Assets referenced from JS as "asset:name" are inlined as data URLs (the page runs from file://, where separate files are blocked).
 const ASSETS = { logo: "public/logo.png" };
 const assetData = Object.fromEntries(Object.entries(ASSETS).map(([k, f]) => [k, "data:image/png;base64," + fs.readFileSync(path.join(ROOT, f)).toString("base64")]));

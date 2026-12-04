@@ -5,10 +5,10 @@
 > 上一份交接：无
 
 ## 1. 目标与概况
-- **任务目标**：复刻 https://pixto.mardtoys.cn/?_v=103（"MARD 拼豆助手"拼豆图纸编辑器）的核心编辑功能，交付**纯 HTML + Canvas 单文件**，本地离线运行，无后端。
-- **当前阶段**：编码实现已完成主体，已通过端到端冒烟测试；处于"功能收尾 + 细节打磨"阶段。
-- **整体进度**：约 85%。编辑器核心（绘制/撤销/图层/色卡/导入/导出）全部可用；尚未逐项对照参考站做 UI 细节与交互手感的对齐。
-- **关联对话**：本篇为首份交接，之前有一段已压缩的对话（参考站逆向分析阶段），关键结论已沉淀在本文第 4 节。
+- **任务目标**：复刻 https://pixto.mardtoys.cn/?_v=103（"MARD 拼豆助手"拼豆图纸编辑器）的编辑功能，交付**纯 HTML + Canvas 单文件**。编辑器本体离线可用；**AI 图纸能力接入小程序后端**（上传图片→服务端生成图纸→本地编辑→回存重出图纸）。
+- **当前阶段**：编辑器本体功能收尾完成；AI 后端功能（登录/上传/生成/编辑回存）已实现并通过浏览器端到端测试。
+- **整体进度**：约 95%。
+- **后端**：base `https://wq262.huaqingsoft.com/api`，鉴权 `Authorization: Bearer {token}`，统一返回 `{code,message,data}`。使用 `/auth/mock-login` 模拟登录（仅 local 环境开放）。详见 `src/api.js`。
 
 ## 2. 已完成的工作（Completed Work）
 - [x] 逆向分析参考站（React 19 + Vite SPA）：色卡、文档格式、转换算法、导出渲染、交互方式。参考文件保留在 `D:\开发\pixto-ref\app.js`、`index.css`（只读）。
@@ -24,6 +24,10 @@
 - [x] `src/dialogs.js` — 导出（图纸 PNG / 像素图 PNG / 工程 JSON / VOX，带预览与统计）、导入（9 种模式 + 点击/拖拽上传 + 预览）、裁剪、调整尺寸、新建模板、快捷键说明。
 - [x] `src/shared.js` — `storeRef`、`openFile`、`fileToDataUrl`、`downloadText`（用于打破 app ↔ dialogs 循环依赖）。
 - [x] `src/main.js` — 入口：创建 store、挂载、键盘快捷键（Ctrl+Z/Y/S/A/D/C/X/V、Delete、Esc、方向键、H/S/I/G/B/E/R/D、+/-/F）、自动保存到 localStorage（`pixto.doc` / `pixto.prefs`）。
+- [x] `src/api.js` — 小程序后端 API 封装：`call()` 统一鉴权与 `{code,message,data}` 校验；`mockLogin/loginUserId/ensureLogin/refreshMe`（自动挑 count>0 的账号）；`uploadImage/getBeanPalettes/getPaletteColors/allServerColors/submitPixelImage/getPixelImageStatus/getPixelImagePattern/savePatternEdit/renderPattern`；`matrixToLocal`（服务器色码→本地色号，按 hex 精确匹配再 Lab 最近似）、`localToCode`（反向）。token 存 localStorage `pixto.apiToken`。
+- [x] AI 图纸导入（dialogs.js `generateAi`）：上传→提交（扣 1 次）→每 3 秒轮询 status→取图纸→转本地色号→导入；`aiPreview` 缓存按 `src|w|h|maxColors|paletteKey` 去重，避免"预览"后"导入"重复扣次数。
+- [x] 保存云端（dialogs.js `saveCloud`）：对比当前文档与生成时矩阵的差异→`pattern/edit` 分批(≤20000)→`pattern/render` 重出图纸+海报；无改动提示"无需保存"。
+- [x] 顶栏用户徽章（昵称·剩余次数）+ 有 AI 任务时显示"保存云端"按钮。
 - [x] `build.js` — 零依赖打包器：每个模块包成 IIFE 并按依赖注入（与 ESM 语义一致），合并 CSS 输出单文件 `index.html`。
 - [x] 端到端冒烟测试通过（Chrome headless + Playwright）：加载 → 绘制 3 颗 → 撤销 0 → 重做 3 → 换色 5 → 新建图层 2 个 → 导出预览生成 → 导入对话框 → 新建 26×26；零控制台报错。测试脚本已清理。
 
@@ -58,12 +62,15 @@
 - [ ] 导入对话框的"像素画 1:1"与"自动识别"模式的尺寸上限处理：当前超过 200 格时用粗采样缩小，应改为提示用户或按比例缩放。（中）
 - [ ] 导出图纸在 8K 分辨率下的内存/耗时验证；4K/8K 实际导出文件未人工打开检查。（中）
 - [ ] 响应式布局（≤900px）实际在移动端视口验证一次。（中）
+- [ ] 正式登录：当前仅 mock-login（local 环境）。接正式微信扫码 SSO 需后端配合。（低）
+- [ ] 色号卡选择（mard221/mard291）目前 UI 已提供下拉；如后端新增色号卡可动态读取（`getBeanPalettes`）。
 - 已完成：浮动选区拖动 / Shift 扩大选区 / 选区翻转填充、拼装模式侧栏、右键菜单对齐、顶栏"打开"接受 PNG、选区操作改基于可见合成图（活动层为空也能移动/复制）、剪切仅作用于活动层、水印参数错位、粘贴默认位置、画布 API 不再轮询。
 ## 6. 关键文件与上下文锚点（Key Files & Anchors）
 | 文件路径 | 状态 | 说明 |
 |---------|------|------|
 | `D:\开发\pixto\index.html` | 已生成（165 KB） | **最终交付物**，单文件，直接打开 |
 | `D:\开发\pixto\build.js` | 已完成 | 打包脚本；`#L5` 为模块求值顺序 `ORDER`，新增模块必须插入正确位置 |
+| `D:\开发\pixto\src\api.js` | 已完成 | 小程序后端 API 封装；依赖 colors.js 的 COLOR_MAP/HEX_MAP/nearestColor，须排在 colors 之后 |
 | `D:\开发\pixto\src\shared.js` | 已完成 | 跨视图共享的 storeRef / 文件工具，**排在 ORDER 最前** |
 | `D:\开发\pixto\src\ui.js` | 已完成 | UI 运行时；`#L21` SVG 命名空间创建、`#L26` select 初始 value 修正 |
 | `D:\开发\pixto\src\doc.js` | 已完成 | 文档模型 + 历史；`#L161` `historyCommitStroke`（笔画提交语义） |
@@ -76,10 +83,11 @@
 | `D:\开发\pixto\src\app.js` | 已完成 | 根视图与面板 |
 | `D:\开发\pixto\src\main.js` | 已完成 | 入口、快捷键、自动保存 |
 | `D:\开发\pixto\src\style.css` | 已完成 | 全部样式 |
-| `D:\开发\pixto\test.js` | 可选 | Playwright 回归测试（8 项），`npm test` / `node test.js`；需本机 Chrome，不要 `npx playwright install` |
+| `D:\开发\pixto\test.js` | 可选 | Playwright 回归测试（9 项），`npm test` / `node test.js`；需本机 Chrome，不要 `npx playwright install` |
+| `D:\开发\pixto\ai-test.js` | 可选 | AI 链路浏览器端到端测试（真实服务器，**消耗 1 次生成次数**）：`node ai-test.js` |
 | `D:\开发\pixto\node_modules\`、`package.json` | 保留 | 仅 Playwright 本地验证用，运行交付物不需要 |
 
-- **模块求值顺序**（`build.js#L5`）：`shared → colors → doc → exporter → ui → icons → state → canvas → dialogs → app → main`。新增模块时必须满足依赖在前。
+- **模块求值顺序**（`build.js#L5`）：`shared → colors → api → doc → exporter → ui → icons → state → canvas → dialogs → app → main`。新增模块时必须满足依赖在前。
 - **数据格式**：`{version:2, width, height, activeLayerId, layers:[{id,name,visible,locked,opacity,grid}]}`，空格为 `null`（JSON 中为 `""`）。
 - **state 关键字段**：`history{past,present,future,pending}`、`zoom/panX/panY`、`selection`（二维 bool 数组）、`clipboard`、`exportOpts`、`importOpts`、`dialog{type,...}`、`contextMenu`、`confirm`、`toast`。
 - **默认值**：文档 52×52，颜色 `H7`，色卡集 `"221"`，`SIZES = [16,26,29,32,39,52,58,64,78,104]`。
@@ -99,6 +107,7 @@
 3. 浏览器打开 `index.html`，确认：网格居中且铺满画布区、缩放显示约 68%、工具栏与顶栏图标可见、色卡下拉显示"全色卡 221"。
 4. 功能：按 B 拖动绘制 → 状态栏颗数增加 → Ctrl+Z 归零 → Ctrl+Y 恢复；点"新建图层"出现第 2 行；点"导出" → "生成预览"出现图纸缩略图。
 5. 控制台（F12）应无报错。
+6. AI 链路：顶栏"导入图片"→选"AI 像素图"→上传图片→"转换预览"（约 20~30s，扣 1 次）→"导入"→编辑→"保存云端"（重出图纸/海报）。可跑 `node ai-test.js` 自动验证（会耗 1 次）。
 
 ## 9. 续接指令（Resume Prompt）
 > 把以下内容作为新对话的开场输入即可无缝续接：

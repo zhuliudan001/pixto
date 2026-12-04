@@ -6,6 +6,7 @@ import { renderExport, gridToVox, downloadBlob } from "./exporter.js";
 import * as D from "./doc.js";
 import * as A from "./state.js";
 import { storeRef, openFile, fileToDataUrl } from "./shared.js";
+import * as api from "./api.js";
 
 const close = () => storeRef.set(A.closeDialog);
 const setOpt = fn => storeRef.set(fn);
@@ -76,7 +77,7 @@ async function doExport(s) {
 }
 
 // ---------- import ----------
-const MODES = [["restoration", "还原"], ["cartoon", "卡通"], ["vivid", "鲜艳"], ["portrait", "人像"], ["photo", "照片"], ["oneToOne", "像素画 1:1"], ["detect", "像素画自动识别"], ["mard", "MARD 图纸码"], ["denoise", "去底色/降噪"]];
+const MODES = [["ai", "AI 像素图"], ["restoration", "还原"], ["cartoon", "卡通"], ["vivid", "鲜艳"], ["portrait", "人像"], ["photo", "照片"], ["oneToOne", "像素画 1:1"], ["detect", "像素画自动识别"], ["mard", "MARD 图纸码"], ["denoise", "去底色/降噪"]];
 export function ImportDialog(s) {
   const o = s.importOpts;
   const isAuto = ["detect", "mard"].includes(o.mode);
@@ -90,6 +91,11 @@ export function ImportDialog(s) {
           h("div", { style: "height:12px" }),
           Field("转换模式", h("div", { class: "seg", style: "flex-wrap:wrap" }, MODES.map(([k, t]) => h("button", { key: k, class: o.mode === k ? "on" : "", onClick: () => setOpt(st => A.setImportOpt(st, "mode", k)) }, t)))),
           isAuto ? null : h("div", { class: "row" }, Field("宽", h("input", { type: "number", min: 1, max: 200, value: o.width, onInput: e => setOpt(st => A.setImportOpt(st, "width", clamp(+e.target.value || 1, 1, 200))) })), Field("高", h("input", { type: "number", min: 1, max: 200, value: o.height, onInput: e => setOpt(st => A.setImportOpt(st, "height", clamp(+e.target.value || 1, 1, 200))) }))),
+          o.mode === "ai" ? h("div", { class: "row" },
+            Field("颜色数上限", h("input", { type: "number", min: 1, max: 291, value: o.maxColors, onInput: e => setOpt(st => A.setImportOpt(st, "maxColors", clamp(+e.target.value || 16, 1, 291))) })),
+            Field("色号卡", h("select", { onChange: e => setOpt(st => A.setImportOpt(st, "paletteKey", e.target.value)) },
+              (s.beanPalettes.length ? s.beanPalettes : [{ key: o.paletteKey || "mard221", title: "MARD 221 色" }]).map(p => h("option", { value: p.key, selected: (o.paletteKey || "mard221") === p.key }, p.title)))),
+          ) : null,
           o.mode === "photo" ? Check("硬边（关闭抗锯齿）", o.hardEdge, v => setOpt(st => A.setImportOpt(st, "hardEdge", v))) : null,
           o.mode === "denoise" || o.mode === "detect" ? Field("背景色容差 " + o.threshold, h("input", { type: "range", min: 10, max: 120, value: o.threshold, onInput: e => setOpt(st => A.setImportOpt(st, "threshold", +e.target.value)) })) : null,
           h("div", { class: "note" }, modeHint(o.mode)),
@@ -97,6 +103,7 @@ export function ImportDialog(s) {
         h("div", null,
           s.importPreview ? h("div", { class: "prev" }, h("img", { src: s.importPreview, style: "max-width:100%;max-height:320px;image-rendering:pixelated" })) : h("div", { class: "prev" }, h("div", { class: "empty" }, s.importBusy ? h("span", { class: "spin" }) : "点击「转换预览」查看效果")),
           s.importError ? h("div", { class: "note", style: "color:var(--danger);margin-top:8px" }, s.importError) : null,
+          !s.importError && s.importStatus ? h("div", { class: "note", style: "margin-top:8px" }, s.importStatus) : null,
         ),
       ),
     ),
@@ -109,27 +116,105 @@ export function ImportDialog(s) {
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function modeHint(m) {
-  return { restoration: "自动根据图片色彩复杂度选择 24/64/240 色聚类，适合大多数图片。", cartoon: "24 色聚类，加深暗部权重，适合线稿、卡通图。", vivid: "64 色聚类并提升饱和度，适合色彩鲜明的插画。", portrait: "240 色聚类，细节保留最多，适合照片级人像。", photo: "直接缩放后逐格匹配最接近的 MARD 色，不聚类。", oneToOne: "按原图像素 1:1 映射，透明像素视为空格。", detect: "自动识别像素画的格子大小并对齐，去掉连通背景色。", mard: "识别 MARD 拼豆助手生成的图纸码（顶部条纹），还原为图纸。", denoise: "双边滤波去噪后按格多数投票，并去掉四角连通的背景色。" }[m];
+  return { restoration: "自动根据图片色彩复杂度选择 24/64/240 色聚类，适合大多数图片。", ai: "上传到服务器用 AI 生成像素图并自动匹配 MARD 色号（消耗 1 次生成次数）；导入后可编辑，顶栏「保存云端」会重出图纸。", cartoon: "24 色聚类，加深暗部权重，适合线稿、卡通图。", vivid: "64 色聚类并提升饱和度，适合色彩鲜明的插画。", portrait: "240 色聚类，细节保留最多，适合照片级人像。", photo: "直接缩放后逐格匹配最接近的 MARD 色，不聚类。", oneToOne: "按原图像素 1:1 映射，透明像素视为空格。", detect: "自动识别像素画的格子大小并对齐，去掉连通背景色。", mard: "识别 MARD 拼豆助手生成的图纸码（顶部条纹），还原为图纸。", denoise: "双边滤波去噪后按格多数投票，并去掉四角连通的背景色。" }[m];
 }
 function pickImage() { openFile("image/*", f => loadImage(f)); }
 async function loadImage(f) { const url = await fileToDataUrl(f); setOpt(st => A.setImportOpt(st, "src", url, "srcName", f.name)); }
 async function runImport(s, apply) {
   const o = s.importOpts;
-  setOpt(st => ({ ...st, importBusy: true, importError: null }));
+  setOpt(st => ({ ...st, importBusy: true, importError: null, importStatus: null }));
   try {
-    const allowed = allowedColorIds(s.colorLimit);
-    let grid, w, h;
-    if (o.mode === "detect") grid = await detectPixelGrid(o.src, o.threshold, allowed);
-    else if (o.mode === "mard") { grid = await decodeMardCode(o.src); if (!grid) throw new Error("未识别到图纸码"); }
-    else if (o.mode === "denoise") grid = await denoiseToGrid(o.src, o.width, o.height, o.threshold, allowed);
-    else grid = await convertImage(o.src, o.width, o.height, o.mode, o.hardEdge, o.mode === "oneToOne" ? "oneToOne" : "fit", allowed);
-    h = grid.length; w = grid[0]?.length || 0;
-    if (!w || !h) throw new Error("转换结果为空");
-    if (w > 200 || h > 200) throw new Error(`结果尺寸 ${w}×${h} 超过 200 格上限，请缩小图片或降低目标尺寸`);
-    const prev = gridThumbnail(grid, 8);
-    if (apply) { setOpt(st => A.importGrid(A.closeDialog(st), grid, w, h)); setOpt(st => A.toast(st, `已导入 ${w}×${h}`, "ok")); }
-    else setOpt(st => ({ ...st, importBusy: false, importPreview: prev }));
-  } catch (e) { setOpt(st => ({ ...st, importBusy: false, importError: e.message })); }
+    let grid, prev;
+    if (o.mode === "ai") {
+      const task = await generateAi(o);
+      grid = task.grid;
+      prev = task.markedImage || gridThumbnail(grid, 8);
+      if (apply) {
+        aiTask = task;
+        setOpt(st => A.setTaskUuid(A.importGrid(A.closeDialog(st), grid, grid[0]?.length || 0, grid.length), task.uuid));
+        setOpt(st => A.toast(st, `已导入 AI 图纸 ${grid[0]?.length}×${grid.length}，可编辑后点「保存云端」`, "ok"));
+        return;
+      }
+    } else {
+      const allowed = allowedColorIds(s.colorLimit);
+      if (o.mode === "detect") grid = await detectPixelGrid(o.src, o.threshold, allowed);
+      else if (o.mode === "mard") { grid = await decodeMardCode(o.src); if (!grid) throw new Error("未识别到图纸码"); }
+      else if (o.mode === "denoise") grid = await denoiseToGrid(o.src, o.width, o.height, o.threshold, allowed);
+      else grid = await convertImage(o.src, o.width, o.height, o.mode, o.hardEdge, o.mode === "oneToOne" ? "oneToOne" : "fit", allowed);
+      const h = grid.length, w = grid[0]?.length || 0;
+      if (!w || !h) throw new Error("转换结果为空");
+      if (w > 200 || h > 200) throw new Error(`结果尺寸 ${w}×${h} 超过 200 格上限，请缩小图片或降低目标尺寸`);
+      if (apply) { setOpt(st => A.importGrid(A.closeDialog(st), grid, w, h)); setOpt(st => A.toast(st, `已导入 ${w}×${h}`, "ok")); return; }
+      prev = gridThumbnail(grid, 8);
+    }
+    setOpt(st => ({ ...st, importBusy: false, importStatus: null, importPreview: prev }));
+  } catch (e) { setOpt(st => ({ ...st, importBusy: false, importStatus: null, importError: e.message })); }
+}
+
+// ---------- AI 像素图（服务器） ----------
+let aiTask = null; // {uuid, grid(本地色号), byLocal(本地色号→色码), markedImage}
+let aiPreview = null; // {sig, task} 缓存预览结果，避免「转换预览」后再点「导入」重复扣次数
+const aiSig = o => [o.src, o.width, o.height, o.maxColors, o.paletteKey].join("|");
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const setStatus = t => setOpt(st => ({ ...st, importStatus: t }));
+
+async function generateAi(o) {
+  const sig = aiSig(o);
+  if (aiPreview && aiPreview.sig === sig) return aiPreview.task;
+  if (!api.hasToken()) {
+    setStatus("登录中（模拟登录）...");
+    const u = await api.ensureLogin();
+    if (!u) throw new Error("登录失败：模拟登录接口不可用，请确认服务端已开启");
+    storeRef.set(st => A.setApiUser(st, u));
+  }
+  setStatus("上传图片中...");
+  const url = await api.uploadImage(o.src, o.srcName || "image.png");
+  setStatus("提交生成任务中（消耗 1 次生成次数）...");
+  const sub = await api.submitPixelImage({ image_url: url, width: o.width, height: o.height, max_colors: o.maxColors, palette_key: o.paletteKey || undefined });
+  const uuid = sub.uuid;
+  let d = null;
+  for (;;) {
+    setStatus("AI 生成中...（每 3 秒查询一次，一般 30 秒左右出图）");
+    await wait(3000);
+    d = await api.getPixelImageStatus(uuid);
+    if (storeRef.get()?.dialog?.type !== "import") throw new Error("已取消");
+    if (d.status === "done") break;
+    if (d.status === "failed") throw new Error(d.error_message || "生成失败，次数已退还");
+  }
+  setStatus("获取图纸中...");
+  const pat = await api.getPixelImagePattern(uuid);
+  const { grid, byLocal } = api.matrixToLocal(pat.matrix, pat.colors || []);
+  api.refreshMe().then(u => { if (u) storeRef.set(st => A.setApiUser(st, u)); }).catch(() => {});
+  const task = { uuid, grid, byLocal, markedImage: pat.marked_image || d.marked_image };
+  aiPreview = { sig, task };
+  return task;
+}
+
+/** 把当前编辑结果写回服务器并重出图纸 */
+export async function saveCloud() {
+  const s = storeRef.get();
+  if (!aiTask || !s.taskUuid) { storeRef.set(st => A.toast(st, "没有可保存的 AI 任务", "err")); return; }
+  if (s.importBusy) return;
+  setOpt(st => ({ ...st, importBusy: true }));
+  try {
+    const doc = s.history.present;
+    const grid = D.flatten(doc);
+    const orig = aiTask.grid;
+    const cells = [];
+    for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) {
+      const cur = grid[y]?.[x] ?? null, old = orig[y]?.[x] ?? null;
+      if (cur !== old) {
+        const code = cur ? (aiTask.byLocal.get(cur) || await api.localToCode(cur)) : "";
+        cells.push([y, x, code]);
+      }
+    }
+    if (!cells.length) { storeRef.set(st => A.toast({ ...st, importBusy: false }, "图纸与生成时一致，无需保存", "info")); return; }
+    for (let i = 0; i < cells.length; i += 20000) await api.savePatternEdit(s.taskUuid, cells.slice(i, i + 20000));
+    const r = await api.renderPattern(s.taskUuid);
+    storeRef.set(st => A.toast({ ...st, importBusy: false }, `已保存（${cells.length} 处改动），图纸已重出${r.poster_updated ? "，海报已更新" : ""}`, "ok"));
+  } catch (e) {
+    storeRef.set(st => A.toast({ ...st, importBusy: false }, "保存失败：" + e.message, "err"));
+  }
 }
 
 // ---------- crop ----------

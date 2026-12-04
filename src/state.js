@@ -31,8 +31,9 @@ export function createAppState() {
     cropRect: null,
     exportOpts: { resolution: "2K", showAuthor: false, author: "", watermark: false, wmText: "", showNumbers: true, showGrid: true, gridFreq: 0, showShadow: false, showCoordinates: true, showQR: false, qrText: "", sortBy: "count" },
     exportBusy: false, exportResult: null, exportError: null,
-    importOpts: { mode: "restoration", width: 52, height: 52, fit: "fit", hardEdge: false, threshold: 45, src: null, srcName: "" },
-    importBusy: false, importError: null, importPreview: null, importCrop: null,
+    importOpts: { mode: "restoration", width: 52, height: 52, fit: "fit", hardEdge: false, threshold: 45, src: null, srcName: "", maxColors: 16, paletteKey: "mard221" },
+    importBusy: false, importError: null, importPreview: null, importCrop: null, importStatus: null,
+    apiUser: null, beanPalettes: [], taskUuid: null,
     exportTab: "chart", voxPreview: null,
     penDown: null, strokePreview: null, hoverCell: null,
   };
@@ -44,7 +45,10 @@ export function persist(s) { saveLS(LS_KEY, D.documentToJson(docOf(s))); saveLS(
 export function toast(s, msg, kind = "info") { return { ...s, toast: { msg, kind, id: (s.toast ? s.toast.id : 0) + 1 } }; }
 export function clearToast(s) { return s.toast ? { ...s, toast: null } : s; }
 export function openDialog(s, dialog) { return { ...s, dialog }; }
-export function closeDialog(s) { return { ...s, dialog: null, exportBusy: false, exportResult: null, exportError: null, importBusy: false, importError: null, importPreview: null, importCrop: null, voxPreview: null }; }
+export function closeDialog(s) { return { ...s, dialog: null, exportBusy: false, exportResult: null, exportError: null, importBusy: false, importError: null, importPreview: null, importCrop: null, importStatus: null, voxPreview: null }; }
+export function setApiUser(s, user) { return { ...s, apiUser: user }; }
+export function setBeanPalettes(s, list) { return { ...s, beanPalettes: list }; }
+export function setTaskUuid(s, uuid) { return { ...s, taskUuid: uuid }; }
 export function askConfirm(s, msg, onYes) { return { ...s, confirm: { msg, onYes } }; }
 export function answerConfirm(s, yes) { const c = s.confirm; s = { ...s, confirm: null }; return yes && c ? c.onYes(s) : s; }
 

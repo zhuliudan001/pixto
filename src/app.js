@@ -6,7 +6,7 @@ import * as D from "./doc.js";
 import * as A from "./state.js";
 import { setupCanvas } from "./canvas.js";
 import { storeRef, openFile, fileToDataUrl, downloadText } from "./shared.js";
-import { ExportDialog, ImportDialog, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog } from "./dialogs.js";
+import { ExportDialog, ImportDialog, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog, saveCloud } from "./dialogs.js";
 
 export function App(s) {
   const doc = s.history.present;
@@ -34,6 +34,7 @@ export function App(s) {
 function TopBar(s) {
   return h("header", { class: "topbar" },
     h("div", { class: "brand" }, h("img", { src: "asset:logo", alt: "美旗星" }), h("b", null, "美旗星拼豆"), h("span", { class: "sub" }, "离线版")),
+    s.apiUser ? h("span", { class: "sub", style: "white-space:nowrap" }, `${s.apiUser.nickname || "游客"} · 剩 ${s.apiUser.count ?? "?"} 次`) : null,
     h("div", { class: "vsep" }),
     Btn("新建", "plus", () => storeRef.set(st => A.openDialog(st, { type: "new" }))),
     Btn("打开", "open", () => openFile(".json,application/json,image/png", async f => {
@@ -42,6 +43,7 @@ function TopBar(s) {
       catch (e) { storeRef.set(st => A.toast(st, "打开失败：" + e.message, "err")); }
     })),
     Btn("保存", "save", () => saveProject(s)),
+    s.taskUuid ? Btn("保存云端", "share", () => saveCloud()) : null,
     h("div", { class: "vsep" }),
     Btn("撤销", "undo", () => storeRef.set(A.undo), { disabled: !s.history.past.length }),
     Btn("重做", "redo", () => storeRef.set(A.redo), { disabled: !s.history.future.length }),

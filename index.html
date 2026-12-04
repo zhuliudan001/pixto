@@ -743,8 +743,167 @@ function gridToPngBlob(grid) {
 return { BASE_COLORS, EXTRA_COLORS, PALETTE_SETS, COLORS, BASE_IDS, COLOR_MAP, HEX_MAP, allowedColorIds, nearestColor, similarColors, convertImage, detectPixelGrid, denoiseToGrid, decodeMardCode, gridThumbnail, gridToPngBlob };
 })();
 
+// ===== api.js =====
+const __m2 = (function (COLOR_MAP, HEX_MAP, nearestColor) {
+// 小程序后端 API：模拟登录 + AI 像素图（上传→提交→轮询→图纸→改后重出）
+
+const BASE = "https://wq262.huaqingsoft.com/api";
+const TOKEN_KEY = "pixto.apiToken";
+let token = "";
+try { token = localStorage.getItem(TOKEN_KEY) || ""; } catch {}
+let me = null;
+
+function hexToRgb(hex) { return { r: parseInt(hex.slice(1, 3), 16), g: parseInt(hex.slice(3, 5), 16), b: parseInt(hex.slice(5, 7), 16) }; }
+function rgbToHex({ r, g, b }) { return "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join(""); }
+
+async function call(path, { method = "GET", body, query, form } = {}) {
+  let url = BASE + path;
+  if (query) url += "?" + new URLSearchParams(query);
+  const opt = { method, headers: {} };
+  if (token) opt.headers.Authorization = "Bearer " + token;
+  if (form) opt.body = form;
+  else if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const res = await fetch(url, opt);
+  const d = await res.json().catch(() => null);
+  if (!res.ok || !d || d.code !== 200) {
+    const e = new Error((d && d.message) || "请求失败 " + res.status);
+    e.status = res.status;
+    throw e;
+  }
+  return d;
+}
+
+function setToken(t) {
+  token = t || "";
+  try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch {}
+}
+
+function hasToken() { return !!token; }
+function currentUser() { return me; }
+
+/** 模拟登录指定身份 */
+async function loginUserId(id) {
+  const d = await call("/auth/mock-login", { query: { user_id: id } });
+  setToken(d.token); me = d.user;
+  return me;
+}
+
+/** 模拟登录（开发环境接口；线上未开放时抛错，页面仍可离线使用本地转换） */
+async function mockLogin(role = "user") {
+  const d = await call("/auth/mock-login", { query: { role } });
+  setToken(d.token); me = d.user;
+  return me;
+}
+
+/** 启动登录：缓存 token 有效则复用；否则优先用有可用次数的测试账号（mock 新账号默认 count=0，无法提交 AI 任务） */
+async function ensureLogin() {
+  if (token) {
+    try { me = (await call("/auth/me")).data; return me; }
+    catch (e) { if (e.status === 401) setToken(null); }
+  }
+  try {
+    try {
+      const users = (await call("/auth/mock-login/users")).data;
+      const u = users.filter(x => x.count > 0).sort((a, b) => b.count - a.count)[0];
+      if (u) return await loginUserId(u.id);
+    } catch {}
+    return await mockLogin("user");
+  } catch { return null; }
+}
+
+function refreshMe() { return call("/auth/me").then(d => (me = d.data)); }
+
+/** dataURL → 上传图片，返回完整图片 URL（url 在顶层） */
+async function uploadImage(dataUrl, name) {
+  const bin = atob(dataUrl.split(",")[1]);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const mime = (dataUrl.match(/^data:([^;]+);/) || [])[1] || "image/png";
+  const form = new FormData();
+  form.append("file", new Blob([arr], { type: mime }), name || "image.png");
+  const d = await call("/upload/image", { method: "POST", form });
+  return d.url;
+}
+
+// ---------- 色号卡 ----------
+async function getBeanPalettes() { return (await call("/bean-palettes")).data; }
+async function getPaletteColors(key) { return (await call("/bean-palette-colors", { query: { key } })).data; }
+
+let serverColors = null, codeByLocal = null;
+/** 全部服务器色号（所有色号卡合并），用于本地色号 ↔ 服务器色码映射，懒加载缓存 */
+async function allServerColors() {
+  if (serverColors) return serverColors;
+  const list = await getBeanPalettes();
+  const raw = [];
+  for (const p of list) {
+    try { raw.push(...await getPaletteColors(p.key)); } catch {}
+  }
+  serverColors = raw.map(c => ({ ...c, rgb: hexToRgb(c.color) }));
+  codeByLocal = null;
+  return serverColors;
+}
+
+// ---------- AI 像素图 ----------
+/** 提交生成任务（消耗 1 次）→ {uuid, status} */
+function submitPixelImage(body) { return call("/ai/pixel-image", { method: "POST", body }); }
+function getPixelImageStatus(uuid) { return call("/ai/pixel-image/status", { query: { uuid } }).then(d => d.data); }
+function getPixelImagePattern(uuid) { return call("/ai/pixel-image/pattern", { query: { uuid } }).then(d => d.data); }
+/** 保存改动 cells: [[row, col, code|""], ...] ≤20000/次 → {revision, changed, colors} */
+function savePatternEdit(uuid, cells) { return call("/ai/pixel-image/pattern/edit", { method: "POST", body: { uuid, cells } }).then(d => d.data); }
+/** 重出图纸（含海报）→ {marked_image, poster, poster_updated} */
+function renderPattern(uuid) { return call("/ai/pixel-image/pattern/render", { method: "POST", body: { uuid, poster: 1 } }).then(d => d.data); }
+
+/** 服务器图纸矩阵（色码）→ 本地色号 grid，并给出 任务色码→本地色号 映射 */
+function matrixToLocal(matrix, colors) {
+  const byServer = new Map(), byLocal = new Map();
+  const rgbOf = code => {
+    const c = (colors || []).find(x => x.code === code);
+    return c ? hexToRgb(c.color) : null;
+  };
+  const grid = matrix.map(row => row.map(code => {
+    if (!code) return null;
+    let id = byServer.get(code);
+    if (id === undefined) {
+      const local = COLOR_MAP.get(code);
+      const rgb = rgbOf(code);
+      if (local) id = local.id;
+      else if (rgb) id = HEX_MAP.get(rgbToHex(rgb).toUpperCase()) || nearestColor(rgb, null, false).id;
+      else id = null;
+      byServer.set(code, id);
+      if (id) byLocal.set(id, code);
+    }
+    return id;
+  }));
+  return { grid, byLocal };
+}
+
+/** 本地色号 → 服务器色码（精确色值匹配，其次 RGB 最近似） */
+async function localToCode(id) {
+  const colors = await allServerColors();
+  if (!colors.length) return id;
+  if (!codeByLocal) {
+    codeByLocal = new Map();
+    for (const c of colors) {
+      const lid = HEX_MAP.get(c.color.toUpperCase()) || nearestColor(c.rgb, null, false).id;
+      if (lid && !codeByLocal.has(lid)) codeByLocal.set(lid, c.code);
+    }
+  }
+  if (!codeByLocal.has(id)) {
+    const rgb = COLOR_MAP.get(id)?.rgb;
+    if (rgb) {
+      let best = null, bd = Infinity;
+      for (const c of colors) { const d = (c.rgb.r - rgb.r) ** 2 + (c.rgb.g - rgb.g) ** 2 + (c.rgb.b - rgb.b) ** 2; if (d < bd) { bd = d; best = c.code; } }
+      codeByLocal.set(id, best);
+    }
+  }
+  return codeByLocal.get(id) || id;
+}
+
+return { hasToken, currentUser, loginUserId, mockLogin, ensureLogin, refreshMe, uploadImage, getBeanPalettes, getPaletteColors, allServerColors, submitPixelImage, getPixelImageStatus, getPixelImagePattern, savePatternEdit, renderPattern, matrixToLocal, localToCode };
+})(__m1.COLOR_MAP, __m1.HEX_MAP, __m1.nearestColor);
+
 // ===== doc.js =====
-const __m2 = (function (COLORS, COLOR_MAP, HEX_MAP) {
+const __m3 = (function (COLORS, COLOR_MAP, HEX_MAP) {
 // Pattern document: version 2, layers, history (undo/redo)
 
 const VERSION = 2;
@@ -926,7 +1085,7 @@ return { VERSION, emptyGrid, createDocument, cloneGrid, cloneLayer, cloneDoc, gr
 })(__m1.COLORS, __m1.COLOR_MAP, __m1.HEX_MAP);
 
 // ===== exporter.js =====
-const __m3 = (function (COLORS, COLOR_MAP) {
+const __m4 = (function (COLORS, COLOR_MAP) {
 // Export renderer: bead chart PNG with color legend
 
 function loadImage(src) {
@@ -1164,7 +1323,7 @@ return { renderExport, downloadBlob, gridToVox };
 })(__m1.COLORS, __m1.COLOR_MAP);
 
 // ===== ui.js =====
-const __m4 = (function () {
+const __m5 = (function () {
 // Minimal reactive UI runtime: h() + keyed DOM diff + global store. Replaces React for this app.
 function h(tag, props, ...children) {
   const el = { tag, props: props || {}, children: [], key: null, _el: null };
@@ -1288,7 +1447,7 @@ return { h, createStore, render, subscribe };
 })();
 
 // ===== icons.js =====
-const __m5 = (function (h) {
+const __m6 = (function (h) {
 // Inline SVG icons (lucide-style, 24x24, stroke=currentColor)
 
 const ICONS = {
@@ -1364,10 +1523,10 @@ function icon(name, size = 18, cls = "", attrs = {}) {
 }
 
 return { icon };
-})(__m4.h);
+})(__m5.h);
 
 // ===== state.js =====
-const __m6 = (function (D, COLOR_MAP, allowedColorIds, similarColors) {
+const __m7 = (function (D, COLOR_MAP, allowedColorIds, similarColors) {
 // Application state: pure actions (s, ...) => s'. Views call store.set(s => A.xxx(s, ...)).
 
 
@@ -1400,8 +1559,9 @@ function createAppState() {
     cropRect: null,
     exportOpts: { resolution: "2K", showAuthor: false, author: "", watermark: false, wmText: "", showNumbers: true, showGrid: true, gridFreq: 0, showShadow: false, showCoordinates: true, showQR: false, qrText: "", sortBy: "count" },
     exportBusy: false, exportResult: null, exportError: null,
-    importOpts: { mode: "restoration", width: 52, height: 52, fit: "fit", hardEdge: false, threshold: 45, src: null, srcName: "" },
-    importBusy: false, importError: null, importPreview: null, importCrop: null,
+    importOpts: { mode: "restoration", width: 52, height: 52, fit: "fit", hardEdge: false, threshold: 45, src: null, srcName: "", maxColors: 16, paletteKey: "mard221" },
+    importBusy: false, importError: null, importPreview: null, importCrop: null, importStatus: null,
+    apiUser: null, beanPalettes: [], taskUuid: null,
     exportTab: "chart", voxPreview: null,
     penDown: null, strokePreview: null, hoverCell: null,
   };
@@ -1413,7 +1573,10 @@ function persist(s) { saveLS(LS_KEY, D.documentToJson(docOf(s))); saveLS(LS_PREF
 function toast(s, msg, kind = "info") { return { ...s, toast: { msg, kind, id: (s.toast ? s.toast.id : 0) + 1 } }; }
 function clearToast(s) { return s.toast ? { ...s, toast: null } : s; }
 function openDialog(s, dialog) { return { ...s, dialog }; }
-function closeDialog(s) { return { ...s, dialog: null, exportBusy: false, exportResult: null, exportError: null, importBusy: false, importError: null, importPreview: null, importCrop: null, voxPreview: null }; }
+function closeDialog(s) { return { ...s, dialog: null, exportBusy: false, exportResult: null, exportError: null, importBusy: false, importError: null, importPreview: null, importCrop: null, importStatus: null, voxPreview: null }; }
+function setApiUser(s, user) { return { ...s, apiUser: user }; }
+function setBeanPalettes(s, list) { return { ...s, beanPalettes: list }; }
+function setTaskUuid(s, uuid) { return { ...s, taskUuid: uuid }; }
 function askConfirm(s, msg, onYes) { return { ...s, confirm: { msg, onYes } }; }
 function answerConfirm(s, yes) { const c = s.confirm; s = { ...s, confirm: null }; return yes && c ? c.onYes(s) : s; }
 
@@ -1669,11 +1832,11 @@ function countUsed(doc) {
 }
 
 
-return { SIZES, docOf, createAppState, persist, toast, clearToast, openDialog, closeDialog, askConfirm, answerConfirm, setTool, setBrushMode, setBrushSize, setColor, setPaletteTab, setPaletteSearch, setPaletteSort, toggleLayerPanel, toggleColorPanel, setColorLimit, setZoomPan, toggleShowGrid, toggleShowRulers, toggleShowNumbers, toggleMirrorH, toggleMirrorV, undo, redo, beginStroke, endStroke, paintCells, deleteColorEverywhere, replaceColorEverywhere, replaceColorInSelection, setSelection, clearSelection, selectContour, selectSameColor, selectRect, selectAll, invertSelection, growSelection, shrinkSelection, selectionBounds, copySelection, deleteSelection, pasteClipboard, moveSelectionBy, flipSelection, fillSelection, setActiveLayer, addLayer, duplicateLayer, deleteLayer, renameLayer, setLayerVisible, setLayerLocked, setLayerOpacity, reorderLayer, mergeLayers, moveLayerUp, moveLayerDown, newDoc, resizeDoc, clearDoc, importGrid, importDoc, applyCrop, setExportOpt, setExportOpt2, setExportTab, setImportOpt, openImportWith, setCropRect, setMode, toggleAssemblyCell, resetAssembly, setAssemblySelected, assemblyProgress, countUsed, similarColors, COLOR_MAP };
-})(__m2, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.similarColors);
+return { SIZES, docOf, createAppState, persist, toast, clearToast, openDialog, closeDialog, setApiUser, setBeanPalettes, setTaskUuid, askConfirm, answerConfirm, setTool, setBrushMode, setBrushSize, setColor, setPaletteTab, setPaletteSearch, setPaletteSort, toggleLayerPanel, toggleColorPanel, setColorLimit, setZoomPan, toggleShowGrid, toggleShowRulers, toggleShowNumbers, toggleMirrorH, toggleMirrorV, undo, redo, beginStroke, endStroke, paintCells, deleteColorEverywhere, replaceColorEverywhere, replaceColorInSelection, setSelection, clearSelection, selectContour, selectSameColor, selectRect, selectAll, invertSelection, growSelection, shrinkSelection, selectionBounds, copySelection, deleteSelection, pasteClipboard, moveSelectionBy, flipSelection, fillSelection, setActiveLayer, addLayer, duplicateLayer, deleteLayer, renameLayer, setLayerVisible, setLayerLocked, setLayerOpacity, reorderLayer, mergeLayers, moveLayerUp, moveLayerDown, newDoc, resizeDoc, clearDoc, importGrid, importDoc, applyCrop, setExportOpt, setExportOpt2, setExportTab, setImportOpt, openImportWith, setCropRect, setMode, toggleAssemblyCell, resetAssembly, setAssemblySelected, assemblyProgress, countUsed, similarColors, COLOR_MAP };
+})(__m3, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.similarColors);
 
 // ===== canvas.js =====
-const __m7 = (function (D, A, h, COLOR_MAP) {
+const __m8 = (function (D, A, h, COLOR_MAP) {
 // Canvas view: rendering + pointer interaction for the bead grid
 
 
@@ -2058,11 +2221,12 @@ function setupCanvas(canvas, store) {
 }
 
 return { Canvas, setupCanvas };
-})(__m2, __m6, __m4.h, __m1.COLOR_MAP);
+})(__m3, __m7, __m5.h, __m1.COLOR_MAP);
 
 // ===== dialogs.js =====
-const __m8 = (function (D, A, h, icon, COLORS, COLOR_MAP, allowedColorIds, convertImage, detectPixelGrid, denoiseToGrid, decodeMardCode, gridToPngBlob, gridThumbnail, renderExport, gridToVox, downloadBlob, storeRef, openFile, fileToDataUrl) {
+const __m9 = (function (D, A, api, h, icon, COLORS, COLOR_MAP, allowedColorIds, convertImage, detectPixelGrid, denoiseToGrid, decodeMardCode, gridToPngBlob, gridThumbnail, renderExport, gridToVox, downloadBlob, storeRef, openFile, fileToDataUrl) {
 // Dialogs: export, import, crop, resize, new, shortcuts
+
 
 
 
@@ -2139,7 +2303,7 @@ async function doExport(s) {
 }
 
 // ---------- import ----------
-const MODES = [["restoration", "还原"], ["cartoon", "卡通"], ["vivid", "鲜艳"], ["portrait", "人像"], ["photo", "照片"], ["oneToOne", "像素画 1:1"], ["detect", "像素画自动识别"], ["mard", "MARD 图纸码"], ["denoise", "去底色/降噪"]];
+const MODES = [["ai", "AI 像素图"], ["restoration", "还原"], ["cartoon", "卡通"], ["vivid", "鲜艳"], ["portrait", "人像"], ["photo", "照片"], ["oneToOne", "像素画 1:1"], ["detect", "像素画自动识别"], ["mard", "MARD 图纸码"], ["denoise", "去底色/降噪"]];
 function ImportDialog(s) {
   const o = s.importOpts;
   const isAuto = ["detect", "mard"].includes(o.mode);
@@ -2153,6 +2317,11 @@ function ImportDialog(s) {
           h("div", { style: "height:12px" }),
           Field("转换模式", h("div", { class: "seg", style: "flex-wrap:wrap" }, MODES.map(([k, t]) => h("button", { key: k, class: o.mode === k ? "on" : "", onClick: () => setOpt(st => A.setImportOpt(st, "mode", k)) }, t)))),
           isAuto ? null : h("div", { class: "row" }, Field("宽", h("input", { type: "number", min: 1, max: 200, value: o.width, onInput: e => setOpt(st => A.setImportOpt(st, "width", clamp(+e.target.value || 1, 1, 200))) })), Field("高", h("input", { type: "number", min: 1, max: 200, value: o.height, onInput: e => setOpt(st => A.setImportOpt(st, "height", clamp(+e.target.value || 1, 1, 200))) }))),
+          o.mode === "ai" ? h("div", { class: "row" },
+            Field("颜色数上限", h("input", { type: "number", min: 1, max: 291, value: o.maxColors, onInput: e => setOpt(st => A.setImportOpt(st, "maxColors", clamp(+e.target.value || 16, 1, 291))) })),
+            Field("色号卡", h("select", { onChange: e => setOpt(st => A.setImportOpt(st, "paletteKey", e.target.value)) },
+              (s.beanPalettes.length ? s.beanPalettes : [{ key: o.paletteKey || "mard221", title: "MARD 221 色" }]).map(p => h("option", { value: p.key, selected: (o.paletteKey || "mard221") === p.key }, p.title)))),
+          ) : null,
           o.mode === "photo" ? Check("硬边（关闭抗锯齿）", o.hardEdge, v => setOpt(st => A.setImportOpt(st, "hardEdge", v))) : null,
           o.mode === "denoise" || o.mode === "detect" ? Field("背景色容差 " + o.threshold, h("input", { type: "range", min: 10, max: 120, value: o.threshold, onInput: e => setOpt(st => A.setImportOpt(st, "threshold", +e.target.value)) })) : null,
           h("div", { class: "note" }, modeHint(o.mode)),
@@ -2160,6 +2329,7 @@ function ImportDialog(s) {
         h("div", null,
           s.importPreview ? h("div", { class: "prev" }, h("img", { src: s.importPreview, style: "max-width:100%;max-height:320px;image-rendering:pixelated" })) : h("div", { class: "prev" }, h("div", { class: "empty" }, s.importBusy ? h("span", { class: "spin" }) : "点击「转换预览」查看效果")),
           s.importError ? h("div", { class: "note", style: "color:var(--danger);margin-top:8px" }, s.importError) : null,
+          !s.importError && s.importStatus ? h("div", { class: "note", style: "margin-top:8px" }, s.importStatus) : null,
         ),
       ),
     ),
@@ -2172,27 +2342,105 @@ function ImportDialog(s) {
 }
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function modeHint(m) {
-  return { restoration: "自动根据图片色彩复杂度选择 24/64/240 色聚类，适合大多数图片。", cartoon: "24 色聚类，加深暗部权重，适合线稿、卡通图。", vivid: "64 色聚类并提升饱和度，适合色彩鲜明的插画。", portrait: "240 色聚类，细节保留最多，适合照片级人像。", photo: "直接缩放后逐格匹配最接近的 MARD 色，不聚类。", oneToOne: "按原图像素 1:1 映射，透明像素视为空格。", detect: "自动识别像素画的格子大小并对齐，去掉连通背景色。", mard: "识别 MARD 拼豆助手生成的图纸码（顶部条纹），还原为图纸。", denoise: "双边滤波去噪后按格多数投票，并去掉四角连通的背景色。" }[m];
+  return { restoration: "自动根据图片色彩复杂度选择 24/64/240 色聚类，适合大多数图片。", ai: "上传到服务器用 AI 生成像素图并自动匹配 MARD 色号（消耗 1 次生成次数）；导入后可编辑，顶栏「保存云端」会重出图纸。", cartoon: "24 色聚类，加深暗部权重，适合线稿、卡通图。", vivid: "64 色聚类并提升饱和度，适合色彩鲜明的插画。", portrait: "240 色聚类，细节保留最多，适合照片级人像。", photo: "直接缩放后逐格匹配最接近的 MARD 色，不聚类。", oneToOne: "按原图像素 1:1 映射，透明像素视为空格。", detect: "自动识别像素画的格子大小并对齐，去掉连通背景色。", mard: "识别 MARD 拼豆助手生成的图纸码（顶部条纹），还原为图纸。", denoise: "双边滤波去噪后按格多数投票，并去掉四角连通的背景色。" }[m];
 }
 function pickImage() { openFile("image/*", f => loadImage(f)); }
 async function loadImage(f) { const url = await fileToDataUrl(f); setOpt(st => A.setImportOpt(st, "src", url, "srcName", f.name)); }
 async function runImport(s, apply) {
   const o = s.importOpts;
-  setOpt(st => ({ ...st, importBusy: true, importError: null }));
+  setOpt(st => ({ ...st, importBusy: true, importError: null, importStatus: null }));
   try {
-    const allowed = allowedColorIds(s.colorLimit);
-    let grid, w, h;
-    if (o.mode === "detect") grid = await detectPixelGrid(o.src, o.threshold, allowed);
-    else if (o.mode === "mard") { grid = await decodeMardCode(o.src); if (!grid) throw new Error("未识别到图纸码"); }
-    else if (o.mode === "denoise") grid = await denoiseToGrid(o.src, o.width, o.height, o.threshold, allowed);
-    else grid = await convertImage(o.src, o.width, o.height, o.mode, o.hardEdge, o.mode === "oneToOne" ? "oneToOne" : "fit", allowed);
-    h = grid.length; w = grid[0]?.length || 0;
-    if (!w || !h) throw new Error("转换结果为空");
-    if (w > 200 || h > 200) throw new Error(`结果尺寸 ${w}×${h} 超过 200 格上限，请缩小图片或降低目标尺寸`);
-    const prev = gridThumbnail(grid, 8);
-    if (apply) { setOpt(st => A.importGrid(A.closeDialog(st), grid, w, h)); setOpt(st => A.toast(st, `已导入 ${w}×${h}`, "ok")); }
-    else setOpt(st => ({ ...st, importBusy: false, importPreview: prev }));
-  } catch (e) { setOpt(st => ({ ...st, importBusy: false, importError: e.message })); }
+    let grid, prev;
+    if (o.mode === "ai") {
+      const task = await generateAi(o);
+      grid = task.grid;
+      prev = task.markedImage || gridThumbnail(grid, 8);
+      if (apply) {
+        aiTask = task;
+        setOpt(st => A.setTaskUuid(A.importGrid(A.closeDialog(st), grid, grid[0]?.length || 0, grid.length), task.uuid));
+        setOpt(st => A.toast(st, `已导入 AI 图纸 ${grid[0]?.length}×${grid.length}，可编辑后点「保存云端」`, "ok"));
+        return;
+      }
+    } else {
+      const allowed = allowedColorIds(s.colorLimit);
+      if (o.mode === "detect") grid = await detectPixelGrid(o.src, o.threshold, allowed);
+      else if (o.mode === "mard") { grid = await decodeMardCode(o.src); if (!grid) throw new Error("未识别到图纸码"); }
+      else if (o.mode === "denoise") grid = await denoiseToGrid(o.src, o.width, o.height, o.threshold, allowed);
+      else grid = await convertImage(o.src, o.width, o.height, o.mode, o.hardEdge, o.mode === "oneToOne" ? "oneToOne" : "fit", allowed);
+      const h = grid.length, w = grid[0]?.length || 0;
+      if (!w || !h) throw new Error("转换结果为空");
+      if (w > 200 || h > 200) throw new Error(`结果尺寸 ${w}×${h} 超过 200 格上限，请缩小图片或降低目标尺寸`);
+      if (apply) { setOpt(st => A.importGrid(A.closeDialog(st), grid, w, h)); setOpt(st => A.toast(st, `已导入 ${w}×${h}`, "ok")); return; }
+      prev = gridThumbnail(grid, 8);
+    }
+    setOpt(st => ({ ...st, importBusy: false, importStatus: null, importPreview: prev }));
+  } catch (e) { setOpt(st => ({ ...st, importBusy: false, importStatus: null, importError: e.message })); }
+}
+
+// ---------- AI 像素图（服务器） ----------
+let aiTask = null; // {uuid, grid(本地色号), byLocal(本地色号→色码), markedImage}
+let aiPreview = null; // {sig, task} 缓存预览结果，避免「转换预览」后再点「导入」重复扣次数
+const aiSig = o => [o.src, o.width, o.height, o.maxColors, o.paletteKey].join("|");
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const setStatus = t => setOpt(st => ({ ...st, importStatus: t }));
+
+async function generateAi(o) {
+  const sig = aiSig(o);
+  if (aiPreview && aiPreview.sig === sig) return aiPreview.task;
+  if (!api.hasToken()) {
+    setStatus("登录中（模拟登录）...");
+    const u = await api.ensureLogin();
+    if (!u) throw new Error("登录失败：模拟登录接口不可用，请确认服务端已开启");
+    storeRef.set(st => A.setApiUser(st, u));
+  }
+  setStatus("上传图片中...");
+  const url = await api.uploadImage(o.src, o.srcName || "image.png");
+  setStatus("提交生成任务中（消耗 1 次生成次数）...");
+  const sub = await api.submitPixelImage({ image_url: url, width: o.width, height: o.height, max_colors: o.maxColors, palette_key: o.paletteKey || undefined });
+  const uuid = sub.uuid;
+  let d = null;
+  for (;;) {
+    setStatus("AI 生成中...（每 3 秒查询一次，一般 30 秒左右出图）");
+    await wait(3000);
+    d = await api.getPixelImageStatus(uuid);
+    if (storeRef.get()?.dialog?.type !== "import") throw new Error("已取消");
+    if (d.status === "done") break;
+    if (d.status === "failed") throw new Error(d.error_message || "生成失败，次数已退还");
+  }
+  setStatus("获取图纸中...");
+  const pat = await api.getPixelImagePattern(uuid);
+  const { grid, byLocal } = api.matrixToLocal(pat.matrix, pat.colors || []);
+  api.refreshMe().then(u => { if (u) storeRef.set(st => A.setApiUser(st, u)); }).catch(() => {});
+  const task = { uuid, grid, byLocal, markedImage: pat.marked_image || d.marked_image };
+  aiPreview = { sig, task };
+  return task;
+}
+
+/** 把当前编辑结果写回服务器并重出图纸 */
+async function saveCloud() {
+  const s = storeRef.get();
+  if (!aiTask || !s.taskUuid) { storeRef.set(st => A.toast(st, "没有可保存的 AI 任务", "err")); return; }
+  if (s.importBusy) return;
+  setOpt(st => ({ ...st, importBusy: true }));
+  try {
+    const doc = s.history.present;
+    const grid = D.flatten(doc);
+    const orig = aiTask.grid;
+    const cells = [];
+    for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) {
+      const cur = grid[y]?.[x] ?? null, old = orig[y]?.[x] ?? null;
+      if (cur !== old) {
+        const code = cur ? (aiTask.byLocal.get(cur) || await api.localToCode(cur)) : "";
+        cells.push([y, x, code]);
+      }
+    }
+    if (!cells.length) { storeRef.set(st => A.toast({ ...st, importBusy: false }, "图纸与生成时一致，无需保存", "info")); return; }
+    for (let i = 0; i < cells.length; i += 20000) await api.savePatternEdit(s.taskUuid, cells.slice(i, i + 20000));
+    const r = await api.renderPattern(s.taskUuid);
+    storeRef.set(st => A.toast({ ...st, importBusy: false }, `已保存（${cells.length} 处改动），图纸已重出${r.poster_updated ? "，海报已更新" : ""}`, "ok"));
+  } catch (e) {
+    storeRef.set(st => A.toast({ ...st, importBusy: false }, "保存失败：" + e.message, "err"));
+  }
 }
 
 // ---------- crop ----------
@@ -2262,11 +2510,11 @@ function ShortcutsDialog(s) {
 
 
 
-return { ExportDialog, ImportDialog, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog };
-})(__m2, __m6, __m4.h, __m5.icon, __m1.COLORS, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.convertImage, __m1.detectPixelGrid, __m1.denoiseToGrid, __m1.decodeMardCode, __m1.gridToPngBlob, __m1.gridThumbnail, __m3.renderExport, __m3.gridToVox, __m3.downloadBlob, __m0.storeRef, __m0.openFile, __m0.fileToDataUrl);
+return { ExportDialog, ImportDialog, saveCloud, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog };
+})(__m3, __m7, __m2, __m5.h, __m6.icon, __m1.COLORS, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.convertImage, __m1.detectPixelGrid, __m1.denoiseToGrid, __m1.decodeMardCode, __m1.gridToPngBlob, __m1.gridThumbnail, __m4.renderExport, __m4.gridToVox, __m4.downloadBlob, __m0.storeRef, __m0.openFile, __m0.fileToDataUrl);
 
 // ===== app.js =====
-const __m9 = (function (D, A, h, icon, COLORS, COLOR_MAP, allowedColorIds, similarColors, setupCanvas, storeRef, openFile, fileToDataUrl, downloadText, ExportDialog, ImportDialog, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog) {
+const __m10 = (function (D, A, h, icon, COLORS, COLOR_MAP, allowedColorIds, similarColors, setupCanvas, storeRef, openFile, fileToDataUrl, downloadText, ExportDialog, ImportDialog, CropDialog, ResizeDialog, NewDialog, ShortcutsDialog, saveCloud) {
 // Root view
 
 
@@ -2302,6 +2550,7 @@ function App(s) {
 function TopBar(s) {
   return h("header", { class: "topbar" },
     h("div", { class: "brand" }, h("img", { src: "data:image/png;base64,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", alt: "美旗星" }), h("b", null, "美旗星拼豆"), h("span", { class: "sub" }, "离线版")),
+    s.apiUser ? h("span", { class: "sub", style: "white-space:nowrap" }, `${s.apiUser.nickname || "游客"} · 剩 ${s.apiUser.count ?? "?"} 次`) : null,
     h("div", { class: "vsep" }),
     Btn("新建", "plus", () => storeRef.set(st => A.openDialog(st, { type: "new" }))),
     Btn("打开", "open", () => openFile(".json,application/json,image/png", async f => {
@@ -2310,6 +2559,7 @@ function TopBar(s) {
       catch (e) { storeRef.set(st => A.toast(st, "打开失败：" + e.message, "err")); }
     })),
     Btn("保存", "save", () => saveProject(s)),
+    s.taskUuid ? Btn("保存云端", "share", () => saveCloud()) : null,
     h("div", { class: "vsep" }),
     Btn("撤销", "undo", () => storeRef.set(A.undo), { disabled: !s.history.past.length }),
     Btn("重做", "redo", () => storeRef.set(A.redo), { disabled: !s.history.future.length }),
@@ -2538,11 +2788,12 @@ function saveProject(s) {
 }
 
 return { App };
-})(__m2, __m6, __m4.h, __m5.icon, __m1.COLORS, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.similarColors, __m7.setupCanvas, __m0.storeRef, __m0.openFile, __m0.fileToDataUrl, __m0.downloadText, __m8.ExportDialog, __m8.ImportDialog, __m8.CropDialog, __m8.ResizeDialog, __m8.NewDialog, __m8.ShortcutsDialog);
+})(__m3, __m7, __m5.h, __m6.icon, __m1.COLORS, __m1.COLOR_MAP, __m1.allowedColorIds, __m1.similarColors, __m8.setupCanvas, __m0.storeRef, __m0.openFile, __m0.fileToDataUrl, __m0.downloadText, __m9.ExportDialog, __m9.ImportDialog, __m9.CropDialog, __m9.ResizeDialog, __m9.NewDialog, __m9.ShortcutsDialog, __m9.saveCloud);
 
 // ===== main.js =====
-const __m10 = (function (A, D, createStore, render, App, storeRef, downloadText, gridToPngBlob, downloadBlob) {
+const __m11 = (function (A, D, createStore, render, App, storeRef, downloadText, gridToPngBlob, downloadBlob, ensureLogin, getBeanPalettes) {
 // Entry: wire store → view, keyboard shortcuts, autosave
+
 
 
 
@@ -2553,6 +2804,10 @@ const __m10 = (function (A, D, createStore, render, App, storeRef, downloadText,
 
 const store = createStore(A.createAppState());
 storeRef.get = store.get; storeRef.set = store.set; storeRef.subscribe = store.subscribe;
+
+// 登录 + 色号卡（公开接口，失败则离线模式）
+ensureLogin().then(u => { if (u) store.set(st => A.setApiUser(st, u)); }).catch(() => {});
+getBeanPalettes().then(list => store.set(st => A.setBeanPalettes(st, list))).catch(() => {});
 
 // canvas API hookup: the canvas module publishes fitView etc.
 store.subscribe(s => { A.persist(s); });
@@ -2591,7 +2846,7 @@ function center() { const r = document.getElementById("board").getBoundingClient
 function saveJson(obj, name) { downloadText(JSON.stringify(obj), name); }
 
 return {  };
-})(__m6, __m2, __m4.createStore, __m4.render, __m9.App, __m0.storeRef, __m0.downloadText, __m1.gridToPngBlob, __m3.downloadBlob);
+})(__m7, __m3, __m5.createStore, __m5.render, __m10.App, __m0.storeRef, __m0.downloadText, __m1.gridToPngBlob, __m4.downloadBlob, __m2.ensureLogin, __m2.getBeanPalettes);
 </script>
 </body>
 </html>

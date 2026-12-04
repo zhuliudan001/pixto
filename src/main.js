@@ -7,9 +7,14 @@ import { downloadText } from "./shared.js";
 import { gridToPngBlob } from "./colors.js";
 import { downloadBlob } from "./exporter.js";
 import * as D from "./doc.js";
+import { ensureLogin, getBeanPalettes } from "./api.js";
 
 const store = createStore(A.createAppState());
 storeRef.get = store.get; storeRef.set = store.set; storeRef.subscribe = store.subscribe;
+
+// 登录 + 色号卡（公开接口，失败则离线模式）
+ensureLogin().then(u => { if (u) store.set(st => A.setApiUser(st, u)); }).catch(() => {});
+getBeanPalettes().then(list => store.set(st => A.setBeanPalettes(st, list))).catch(() => {});
 
 // canvas API hookup: the canvas module publishes fitView etc.
 store.subscribe(s => { A.persist(s); });
