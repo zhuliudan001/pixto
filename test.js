@@ -1,7 +1,8 @@
 // Regression smoke test (Playwright + system Chrome). Run: node test.js
 const { chromium } = require("playwright");
 const assert = require("assert");
-const URL = "file:///D:/开发/pixto/index.html";
+const path = require("path");
+const URL = "file:///" + path.resolve(__dirname, "index.html").replace(/\\/g, "/");
 
 (async () => {
   const browser = await chromium.launch({ channel: "chrome" });
