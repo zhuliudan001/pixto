@@ -1,5 +1,5 @@
 // Pattern document: version 2, layers, history (undo/redo)
-import { COLORS, COLOR_MAP, HEX_MAP } from "./colors.js";
+import { COLORS, COLOR_MAP, HEX_MAP, nearestColor } from "./colors.js";
 
 export const VERSION = 2;
 
@@ -9,6 +9,7 @@ export function createDocument(size = 52) {
   return {
     version: VERSION, width: size, height: size, activeLayerId: "layer-1",
     layers: [{ id: "layer-1", name: "图层 1", visible: true, locked: false, opacity: 1, grid: emptyGrid(size, size) }],
+    source: null,
   };
 }
 
@@ -26,8 +27,30 @@ export function docsEqual(a, b) {
 }
 
 export function flatten(doc) {
+  const hasAlpha = doc.layers.some(l => l.visible && (l.opacity ?? 1) < 1);
   const out = emptyGrid(doc.width, doc.height);
-  for (const l of doc.layers) if (l.visible) for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) { const c = l.grid[y][x]; if (c !== null) out[y][x] = c; }
+  if (!hasAlpha) {
+    for (const l of doc.layers) if (l.visible) for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) { const c = l.grid[y][x]; if (c !== null) out[y][x] = c; }
+    return out;
+  }
+  // 有半透明层：按图层顺序在白底上混色，再量化回色卡（保证导出所见即所得）
+  const cache = new Map();
+  const q = (r, g, b) => {
+    const k = `${r | 0},${g | 0},${b | 0}`; let id = cache.get(k);
+    if (id === undefined) { const c = nearestColor({ r: r | 0, g: g | 0, b: b | 0 }, null, false); id = c ? c.id : null; cache.set(k, id); }
+    return id;
+  };
+  for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) {
+    let r = 255, g = 255, b = 255, has = false;
+    for (const l of doc.layers) {
+      if (!l.visible) continue;
+      const a = Math.max(0, Math.min(1, l.opacity ?? 1)); if (a <= 0) continue;
+      const c = l.grid[y][x]; if (c == null) continue;
+      const col = COLOR_MAP.get(c); if (!col) continue;
+      r = col.rgb.r * a + r * (1 - a); g = col.rgb.g * a + g * (1 - a); b = col.rgb.b * a + b * (1 - a); has = true;
+    }
+    if (has) out[y][x] = q(r, g, b);
+  }
   return out;
 }
 export function activeLayer(doc) { return doc.layers.find(l => l.id === doc.activeLayerId) || doc.layers[0]; }
@@ -71,7 +94,19 @@ export function mergeLayers(doc, ids, includeHidden = false) {
   const srcs = picked.map(p => doc.layers[p.idx]);
   if (!includeHidden && srcs.some(l => !l.visible)) throw new Error("隐藏图层不参与合并");
   const grid = emptyGrid(doc.width, doc.height);
-  for (const l of srcs) for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) { const c = l.grid[y][x]; if (c !== null) grid[y][x] = c; }
+  const cache = new Map();
+  const q = (r, g, b) => { const k = `${r | 0},${g | 0},${b | 0}`; let id = cache.get(k); if (id === undefined) { const c = nearestColor({ r: r | 0, g: g | 0, b: b | 0 }, null, false); id = c ? c.id : null; cache.set(k, id); } return id; };
+  for (const l of srcs) {
+    const a = Math.max(0, Math.min(1, l.opacity ?? 1)); if (a <= 0) continue;
+    for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) {
+      const c = l.grid[y][x]; if (c == null) continue;
+      if (a >= 1) { grid[y][x] = c; continue; }
+      const top = COLOR_MAP.get(c); if (!top) continue;
+      const base = grid[y][x] ? COLOR_MAP.get(grid[y][x])?.rgb : { r: 255, g: 255, b: 255 };
+      if (!base) continue;
+      grid[y][x] = q(top.rgb.r * a + base.r * (1 - a), top.rgb.g * a + base.g * (1 - a), top.rgb.b * a + base.b * (1 - a));
+    }
+  }
   const merged = { id: nextLayerId(doc), name: "合并图层", visible: true, locked: false, opacity: 1, grid };
   const set = new Set(ids), rest = doc.layers.filter(l => !set.has(l.id)).map(cloneLayer);
   rest.splice(picked[0].idx, 0, merged);
@@ -106,7 +141,11 @@ function paletteLookup(palette) {
   return map;
 }
 function parseGridRows(rows, lookup) {
-  return rows.map(row => Array.isArray(row) ? row.map(c => { const v = normalizeCell(c); if (v && COLOR_MAP.has(v)) return v; if (v && lookup) { const m = lookup.get(v.toUpperCase()); if (m) return m; } return v && COLOR_MAP.has(v) ? v : null; }) : []);
+  if (!Array.isArray(rows)) throw new Error("工程文件损坏：图层数据不是数组");
+  return rows.map(row => {
+    if (!Array.isArray(row)) throw new Error("工程文件损坏：图层行不是数组");
+    return row.map(c => { const v = normalizeCell(c); if (v && COLOR_MAP.has(v)) return v; if (v && lookup) { const m = lookup.get(v.toUpperCase()); if (m) return m; } return v && COLOR_MAP.has(v) ? v : null; });
+  });
 }
 export function documentToJson(doc, extra = {}) {
   return {
@@ -114,8 +153,14 @@ export function documentToJson(doc, extra = {}) {
     layers: doc.layers.map(l => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, opacity: l.opacity, grid: l.grid.map(r => r.map(c => c ?? "")) })),
     grid: flatten(doc).map(r => r.map(c => c ?? "")),
     palette: Object.fromEntries(COLORS.map(c => [c.id, c.hex])),
+    source: doc.source ? { src: doc.source.src, name: doc.source.name || "", w: doc.source.w || 0, h: doc.source.h || 0 } : null,
     ...extra,
   };
+}
+/** original image kept with the project (for 查看原图); anything but a data:image URL is dropped */
+function parseSource(v) {
+  if (!v || typeof v !== "object" || typeof v.src !== "string" || !/^data:image\//.test(v.src)) return null;
+  return { src: v.src, name: typeof v.name === "string" ? v.name : "", w: +v.w || 0, h: +v.h || 0 };
 }
 export function documentFromJson(json) {
   if (!json || typeof json !== "object") throw new Error("图纸数据格式错误");
@@ -123,6 +168,13 @@ export function documentFromJson(json) {
   if (json.version === VERSION && Array.isArray(json.layers)) {
     const w = json.width, h = json.height;
     if (!(w > 0 && h > 0)) throw new Error("尺寸无效");
+    if (!json.layers.length) throw new Error("工程文件损坏：没有图层");
+    for (const l of json.layers) {
+      if (!l || typeof l !== "object") throw new Error("工程文件损坏：图层数据无效");
+      const g = l.grid;
+      if (!Array.isArray(g) || g.length !== h || g.some(r => !Array.isArray(r) || r.length !== w))
+        throw new Error(`工程文件损坏：图层「${l.name || l.id || "?"}」网格尺寸与图纸 ${w}×${h} 不符`);
+    }
     const lookup = paletteLookup(json.palette);
     const layers = json.layers.map((l, i) => ({
       id: typeof l.id === "string" && l.id ? l.id : `layer-${i + 1}`,
@@ -130,7 +182,7 @@ export function documentFromJson(json) {
       visible: l.visible !== false, locked: l.locked === true, opacity: typeof l.opacity === "number" ? l.opacity : 1,
       grid: parseGridRows(l.grid, lookup),
     }));
-    doc = { version: VERSION, width: w, height: h, activeLayerId: layers.some(l => l.id === json.activeLayerId) ? json.activeLayerId : layers[0].id, layers };
+    doc = { version: VERSION, width: w, height: h, activeLayerId: layers.some(l => l.id === json.activeLayerId) ? json.activeLayerId : layers[0].id, layers, source: parseSource(json.source) };
   } else {
     let rows = Array.isArray(json.grid) ? json.grid : Array.isArray(json.pixels) ? json.pixels : null;
     let w = json.width, h = json.height;
@@ -138,14 +190,14 @@ export function documentFromJson(json) {
       const lookup = paletteLookup(json.palette);
       const g = emptyGrid(w, h);
       json.cells.forEach(c => { if (c && Number.isInteger(c.x) && Number.isInteger(c.y) && c.y >= 0 && c.x >= 0 && c.y < h && c.x < w) { const v = normalizeCell(c.color); if (v) g[c.y][c.x] = lookup.get(v.toUpperCase()) || v; } });
-      doc = { version: VERSION, width: w, height: h, activeLayerId: "layer-1", layers: [{ id: "layer-1", name: "图层 1", visible: true, locked: false, opacity: 1, grid: g }] };
+      doc = { version: VERSION, width: w, height: h, activeLayerId: "layer-1", layers: [{ id: "layer-1", name: "图层 1", visible: true, locked: false, opacity: 1, grid: g }], source: parseSource(json.source) };
     } else {
       if (!rows || !rows.length) throw new Error("图纸缺少网格数据");
       const lookup = paletteLookup(json.palette);
       const grid = parseGridRows(rows, lookup);
       const width = Math.max(...grid.map(r => r.length)), height = grid.length;
       const fixed = grid.map(r => { const out = Array(width).fill(null); for (let x = 0; x < r.length; x++) out[x] = r[x]; return out; });
-      doc = { version: VERSION, width, height, activeLayerId: "layer-1", layers: [{ id: "layer-1", name: "图层 1", visible: true, locked: false, opacity: 1, grid: fixed }] };
+      doc = { version: VERSION, width, height, activeLayerId: "layer-1", layers: [{ id: "layer-1", name: "图层 1", visible: true, locked: false, opacity: 1, grid: fixed }], source: parseSource(json.source) };
     }
   }
   return doc;

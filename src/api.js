@@ -42,26 +42,20 @@ export async function loginUserId(id) {
   return me;
 }
 
-/** 模拟登录（开发环境接口；线上未开放时抛错，页面仍可离线使用本地转换） */
-export async function mockLogin(role = "user") {
-  const d = await call("/auth/mock-login", { query: { role } });
-  setToken(d.token); me = d.user;
-  return me;
-}
+/** 固定模拟登录的微信用户 id（后端 mock 只在 local 环境开放） */
+export const MOCK_USER_ID = 31;
 
-/** 启动登录：缓存 token 有效则复用；否则优先用有可用次数的测试账号（mock 新账号默认 count=0，无法提交 AI 任务） */
+/** 启动登录：缓存 token 身份不符则重新按 MOCK_USER_ID 模拟登录 */
 export async function ensureLogin() {
-  if (token) {
-    try { me = (await call("/auth/me")).data; return me; }
-    catch (e) { if (e.status === 401) setToken(null); }
-  }
   try {
-    try {
-      const users = (await call("/auth/mock-login/users")).data;
-      const u = users.filter(x => x.count > 0).sort((a, b) => b.count - a.count)[0];
-      if (u) return await loginUserId(u.id);
-    } catch {}
-    return await mockLogin("user");
+    if (token) {
+      try {
+        const u = (await call("/auth/me")).data;
+        if (u && u.id === MOCK_USER_ID) { me = u; return me; }
+        setToken(null);
+      } catch (e) { if (e.status === 401) setToken(null); }
+    }
+    return await loginUserId(MOCK_USER_ID);
   } catch { return null; }
 }
 

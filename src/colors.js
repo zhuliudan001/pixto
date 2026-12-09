@@ -37,9 +37,36 @@ export const BASE_IDS = BASE_COLORS.map(c => c.id);
 export const COLOR_MAP = new Map(COLORS.map(c => [c.id, c]));
 export const HEX_MAP = new Map(COLORS.map(c => [c.hex.toUpperCase(), c.id]));
 
+// ---- 服务器色卡（运行时注入官方色值，内部 id 不变：A01 → A1）----
+export const SERVER_PALETTES = {}; // key -> [id,...]
+const normCode = code => String(code).replace(/^([A-Za-z]+)0*(\d+)$/, (_, a, b) => a.toUpperCase() + Number(b));
+/** 用 /bean-palette-colors 数据覆盖同 id 的本地色值、补全缺失色，并重建派生表 */
+export function applyServerColors(palettes) {
+  const byId = new Map(COLORS.map(c => [c.id, c]));
+  for (const p of palettes) {
+    const ids = [];
+    for (const c of (p.colors || [])) {
+      if (!c || !c.code) continue;
+      const hex = String(c.color || "").toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(hex)) continue;
+      const id = normCode(c.code);
+      ids.push(id);
+      const ex = byId.get(id);
+      if (ex) { ex.hex = hex; ex.rgb = hexToRgb(hex); if (c.name) ex.name = c.name; }
+      else { const col = { id, hex, name: c.name || id, rgb: hexToRgb(hex) }; byId.set(id, col); COLORS.push(col); }
+    }
+    SERVER_PALETTES[p.key] = ids;
+  }
+  COLOR_MAP.clear(); COLORS.forEach(c => COLOR_MAP.set(c.id, c));
+  HEX_MAP.clear(); COLORS.forEach(c => HEX_MAP.set(c.hex.toUpperCase(), c.id));
+  COLOR_LAB.length = 0;
+  COLORS.forEach(c => COLOR_LAB.push({ id: c.id, color: c, lab: rgbToLab(c.rgb) }));
+}
+
 export function allowedColorIds(limit) {
-  if (limit === "221") return new Set(BASE_IDS);
-  if (limit === "280") return new Set(COLORS.map(c => c.id));
+  if (SERVER_PALETTES[limit]) return new Set(SERVER_PALETTES[limit]);
+  if (limit === "mard221" || limit === "221") return new Set(SERVER_PALETTES.mard221 || BASE_IDS);
+  if (limit === "mard291" || limit === "291" || limit === "280") return new Set(SERVER_PALETTES.mard291 || COLORS.map(c => c.id));
   return new Set(PALETTE_SETS[limit] || []);
 }
 
@@ -80,13 +107,25 @@ export function nearestColor(rgb, allowedIds, excludeGray) {
   return best;
 }
 
-export function similarColors(id, n = 8, allowedIds) {
+// Lab nearest match with the distance exposed (used by 色号识别, which rejects far matches).
+export function nearestLab(rgb, allowedIds) {
+  let pool = COLOR_LAB;
+  if (allowedIds && allowedIds.size > 0) { pool = COLOR_LAB.filter(c => allowedIds.has(c.id)); if (!pool.length) pool = COLOR_LAB; }
+  const lab = rgbToLab(rgb);
+  let best = pool[0], d = Infinity;
+  for (const c of pool) { const v = labDist(lab, c.lab); if (v < d) { d = v; best = c; } }
+  return { color: best.color, dist: d };
+}
+
+export function similarColors(id, n = 8, allowedIds, maxDist = 0) {
   const src = COLOR_LAB.find(c => c.id === id);
   if (!src) return [];
   const lim = allowedIds && allowedIds.size ? allowedIds : null;
-  return COLOR_LAB.filter(c => c.id !== id && (!lim || lim.has(c.id)))
+  let out = COLOR_LAB.filter(c => c.id !== id && (!lim || lim.has(c.id)))
     .map(c => ({ color:c.color, dist: labDist(src.lab, c.lab) }))
-    .sort((a,b) => a.dist-b.dist).slice(0,n).map(c => c.color);
+    .sort((a,b) => a.dist-b.dist);
+  if (maxDist > 0) { const f = out.filter(c => c.dist <= maxDist); if (f.length >= 3) out = f; }
+  return out.slice(0,n).map(c => c.color);
 }
 
 // ---------- image → pixel ----------
@@ -99,7 +138,7 @@ function adjustSat(r,g,b, sat, hue) {
   return { r:Math.min(255,Math.max(0,rr*255)), g:Math.min(255,Math.max(0,gg*255)), b:Math.min(255,Math.max(0,bb*255)) };
 }
 
-function kmeans(pixels, k) {
+async function kmeans(pixels, k) {
   if (!pixels.length) return [];
   if (pixels.length <= k) return pixels;
   let centers = [], darkest = pixels[0], min = 765;
@@ -119,6 +158,7 @@ function kmeans(pixels, k) {
       if ((nr-centers[i].r)**2+(ng-centers[i].g)**2+(nb-centers[i].b)**2 > 1) { moved=true; centers[i]={r:nr,g:ng,b:nb}; }
     }
     if (!moved) break;
+    if (it % 4 === 3) await new Promise(r => setTimeout(r));
   }
   return centers;
 }
@@ -135,6 +175,7 @@ export async function convertImage(src, width, height, mode="restoration", hardE
   const grid = Array.from({length:height}, () => Array(width).fill(null));
 
   if (fit === "oneToOne") {
+    if (W > width || H > height) throw new Error(`图片 ${W}×${H} 大于目标 ${width}×${height}，请先缩小图片或改用缩放模式`);
     const c = document.createElement("canvas"); c.width=W; c.height=H;
     const ctx = c.getContext("2d"); ctx.drawImage(img,0,0);
     const d = ctx.getImageData(0,0,W,H).data;
@@ -160,12 +201,14 @@ export async function convertImage(src, width, height, mode="restoration", hardE
       for (const p of samples) buckets.add(`${p.r>>6},${p.g>>6},${p.b>>6}`);
       if (buckets.size>50) k=240; else if (buckets.size>20) { k=64; weightDark=true; } else { k=24; weightDark=true; }
     }
-    const centers = kmeans(samples, k);
+    const centers = await kmeans(samples, k);
     const bw = width*4, bh = height*4;
     const bc = document.createElement("canvas"); bc.width=bw; bc.height=bh;
     const bctx = bc.getContext("2d"); bctx.imageSmoothingEnabled=true; bctx.imageSmoothingQuality="high"; bctx.drawImage(img,0,0,bw,bh);
     const bd = bctx.getImageData(0,0,bw,bh).data;
+    let __n = 0;
     for (let i=0;i<bd.length;i+=4) {
+      if ((++__n & 16383) === 0) await new Promise(r => setTimeout(r));
       if (bd[i+3]<128) continue;
       let r=bd[i], g=bd[i+1], b=bd[i+2];
       if (mode==="vivid") { const a=adjustSat(r,g,b,1.1,1.2); r=a.r; g=a.g; b=a.b; }

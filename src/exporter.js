@@ -59,7 +59,10 @@ export async function renderExport(grid, opts) {
   canvas.width = W; canvas.height = H;
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, headerH);
-  if (logo) { const lh = headerH * .7, lw = lh * logo.naturalWidth / logo.naturalHeight; ctx.drawImage(logo, W * .02, (headerH - lh) / 2, lw, lh); }
+  let hx = W * .02;
+  if (logo) { const lh = headerH * .7, lw = lh * logo.naturalWidth / logo.naturalHeight; ctx.drawImage(logo, hx, (headerH - lh) / 2, lw, lh); hx += lw + Math.round(W * .012); }
+  ctx.fillStyle = "#111827"; ctx.font = `bold ${Math.round(headerH * .34)}px "Microsoft YaHei", sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText("美旗星拼豆图纸", hx, headerH / 2);
   if (showAuthor && author.trim()) {
     ctx.fillStyle = "#4b5563"; ctx.font = `normal ${Math.round(headerH * .35)}px "Microsoft YaHei", sans-serif`;
     ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(`DESIGN BY: ${author.trim()}`, W - W * .03, headerH / 2);
@@ -217,9 +220,13 @@ export function downloadBlob(blob, name) {
 }
 
 export function gridToVox(grid) {
-  const rows = grid.length, cols = grid[0]?.length || 0, idx = new Map(); COLORS.forEach((c, i) => idx.set(c.id, i + 1));
-  const vox = [];
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const c = grid[y][x]; if (c) { const ci = idx.get(c); if (ci) vox.push({ x, y: rows - 1 - y, z: 0, ci }); } }
+  const rows = grid.length, cols = grid[0]?.length || 0;
+  const idx = new Map(), vox = [], palette = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const c = grid[y][x]; if (!c) continue;
+    if (!idx.has(c)) { if (idx.size >= 255) continue; const col = COLORS.find(k => k.id === c); if (!col) continue; palette.push(col); idx.set(c, palette.length); }
+    vox.push({ x, y: rows - 1 - y, z: 0, ci: idx.get(c) });
+  }
   const n = vox.length, sizeChunk = 12, xyzChunk = 12 + n * 4, rgbaChunk = 12 + 256 * 4, content = sizeChunk + xyzChunk + rgbaChunk, total = 20 + content;
   const buf = new ArrayBuffer(total), v = new DataView(buf); let o = 0;
   const w = s => { for (let i = 0; i < s.length; i++) v.setUint8(o++, s.charCodeAt(i)); };
@@ -228,6 +235,6 @@ export function gridToVox(grid) {
   w("XYZI"); v.setUint32(o, n * 4, true); o += 4; v.setUint32(o, 0, true); o += 4; v.setUint32(o, n, true); o += 4;
   vox.forEach(p => { v.setUint8(o++, p.x); v.setUint8(o++, p.y); v.setUint8(o++, p.z); v.setUint8(o++, p.ci); });
   w("RGBA"); v.setUint32(o, 1024, true); o += 4; v.setUint32(o, 0, true); o += 4;
-  for (let i = 0; i < 256; i++) { if (i < COLORS.length) { const c = COLORS[i].rgb; v.setUint8(o++, c.r); v.setUint8(o++, c.g); v.setUint8(o++, c.b); v.setUint8(o++, 255); } else { v.setUint32(o, 0, true); o += 4; } }
+  for (let i = 0; i < 256; i++) { if (i < palette.length) { const c = palette[i].rgb; v.setUint8(o++, c.r); v.setUint8(o++, c.g); v.setUint8(o++, c.b); v.setUint8(o++, 255); } else { v.setUint32(o, 0, true); o += 4; } }
   return new Blob([buf], { type: "application/octet-stream" });
 }

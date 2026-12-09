@@ -61,6 +61,7 @@ function patch(container, oldV, newV) {
   if (!SAME(oldV, newV)) { const el = createEl(newV); container.replaceChild(el, oldV._el); return newV; }
   const el = oldV._el; newV._el = el;
   applyProps(el, newV.props, oldV.props);
+  if (newV.innerHTML !== undefined && newV.innerHTML !== oldV.innerHTML) el.innerHTML = newV.innerHTML;
   patchChildren(el, oldV.children, newV.children);
   return newV;
 }

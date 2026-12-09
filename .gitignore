@@ -1,1 +1,8 @@
 node_modules/
+
+pixto-ref/
+a-*.png
+
+# deploy artifacts (built from src by `node build.js`)
+dist/
+pixto-deploy.zip
