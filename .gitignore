@@ -2,6 +2,7 @@ node_modules/
 
 pixto-ref/
 a-*.png
+_compress.txt
 
 # deploy artifacts (built from src by `node build.js`)
 dist/

@@ -11,7 +11,7 @@
 - **后端**：base `https://wq262.huaqingsoft.com/api`，鉴权 `Authorization: Bearer {token}`，统一返回 `{code,message,data}`。使用 `/auth/mock-login` 模拟登录（仅 local 环境开放）。详见 `src/api.js`。
 
 ## 2. 已完成的工作（Completed Work）
-- [x] 逆向分析参考站（React 19 + Vite SPA）：色卡、文档格式、转换算法、导出渲染、交互方式。参考文件保留在 `D:\开发\pixto-ref\app.js`、`index.css`（只读）。
+- [x] 逆向分析参考站（React 19 + Vite SPA）：色卡、文档格式、转换算法、导出渲染、交互方式。参考文件保留在 `D:\开发\pixto\pixto-ref\app.js`、`index.css`（只读，已 `.gitignore`，不入库）。
 - [x] `src/colors.js` — 完整 MARD 色卡（221 基础 + 59 扩展）、PALETTE_SETS（24/48/72/96/120/144/221/280）、Lab 空间 `nearestColor`（含 F11/G8、F13/A14 消歧）、`similarColors`、`convertImage`（cartoon/vivid/portrait/restoration/photo，K-means + 4x 超采样 + 暗部加权）、`detectPixelGrid`、`denoiseToGrid`、`decodeMardCode`、`gridThumbnail`、`gridToPngBlob`。`applyServerColors(palettes)`：用 `/bean-palette-colors` 数据就地覆盖同 id 的本地色值、补全缺失色（含 ZG 系列），重建 `COLOR_MAP/HEX_MAP/COLOR_LAB`，并写入 `SERVER_PALETTES`；内部 id 不变（服务器 `A01`→内部 `A1`）。
 - [x] 色卡面板接入真色卡接口：面板「色卡」下拉由 `s.beanPalettes`（`/bean-palettes`：`mard221` 221 色 / `mard291` 291 色）驱动，色号列表由 `allowedColorIds(curKey)` 按所选色卡过滤；`main.js` 启动时拉取两个色卡的全部色号并 `applyServerColors`。旧的数值上限（24/48/…/280）只保留在 `allowedColorIds` 兼容分支，不再出现在下拉。swatch 的 `title` 带官方中文名（如 `A1 #faf4c8 浅黄`），搜索同时匹配色号/色值/名称（如搜“红”得 62 色）；当前色与“相似色”推荐均基于官方色卡 Lab 色差（`similarColors(id,n,allowed,maxDist)` 新增色差阈值 maxDist=30 做收敛，少于 3 个则回退最近 n 个）。
 - [x] `src/doc.js` — 文档模型 v2（多图层）、图层操作、`resizeDoc`、JSON 序列化/反序列化（兼容旧扁平格式）、历史栈（`createHistory`/`historyUndo`/`historyRedo`/`historyBeginStroke`/`historyCommitStroke`/`historyApply`/`historyReplace`，LIMIT=100）。
@@ -44,7 +44,7 @@
   - 图层悬浮预览：图层卡与移动端图层抽屉头部「悬浮预览」开关 → `LayerPreview` 浮层：220×220 缩略图、标题栏拖动（clamp 视口，位置存模块变量，关闭再开保持）、`←/→` 切层、`×` 关闭、底部 `当前/总数 · 锁定/可见/已隐藏 · 不透明度%`。
   - 视图开关卡合并为一张 2×2 卡片（`ViewCards` 只渲染一个 `.vcard` + `.vcard{display:grid;grid-template-columns:1fr 1fr}`），不再上下两张。
   - 快捷键表更新：`F / Shift+F`、`O` 两条。验证：`node build.js` → 313,988 字节 / SHA1 `628CE0C42B43B93C84D06DAC32805F7A5BD13024`；`node test.js` 19 项 ALL PASS；临时 Playwright 探针（已删）实测：裁剪 300×200→163×100、识别 `F25/C20/B12/G10/H2`（白 1%）限定 4 色后色板只剩 4 格、source 视图切换后平移不落子且 `O` 回图纸、`F`/`Esc` 专注、悬浮预览切层与拖动（531→437），零 pageerror。
-- **部署包（2026-12-08）**：`dist/index.html`（317,731 字节，SHA1 `B7AD7D79C2DB1362B9DE2050D4F1B78582DCCD5D`）+ `dist/DEPLOY.md` 已打包为 `D:\开发\pixto\pixto-deploy.zip`（114.5KB，zip 内 index.html SHA1 与 dist 一致）。部署态已用 HTTP 源探针验证：真色卡 221 格（含官方中文名）、模拟登录「剩 1123 次」、绘制落子、导出 `mard-52x52-chart.png`、无控制台报错；后端 `/api` 返回 `Access-Control-Allow-Origin: *`，静态托管可跨域直连。**服务器侧阻塞**：`wq262cdn.huaqingsoft.com` 证书 2026-12-07 23:59 GMT 已过期（GoGetSSL `*.huaqingsoft.com`，`CERT_HAS_EXPIRED`），头像/上传图/AI 图纸在浏览器全部 `ERR_CERT_DATE_INVALID` → AI 导入当前不可用，需运维续期（前端无法绕过）。
+- **部署包（2026-12-08）**：`index.html` 已交付（317,731 字节，SHA1 `B7AD7D79C2DB1362B9DE2050D4F1B78582DCCD5D`，与 `dist/index.html` 完全一致）。部署说明已从临时包内提升为仓库根目录 `DEPLOY.md`（含静态托管/Nginx/OSS 三种方式、自检步骤、证书过期阻塞）；原 `dist/`、`pixto-deploy.zip` 已删除（纯重复产物，按需 `Compress-Archive` 重建）。部署态已用 HTTP 源探针验证：真色卡 221 格（含官方中文名）、模拟登录「剩 1123 次」、绘制落子、导出 `mard-52x52-chart.png`、无控制台报错；后端 `/api` 返回 `Access-Control-Allow-Origin: *`，静态托管可跨域直连。**服务器侧阻塞**：`wq262cdn.huaqingsoft.com` 证书 2026-12-07 23:59 GMT 已过期（GoGetSSL `*.huaqingsoft.com`，`CERT_HAS_EXPIRED`），头像/上传图/AI 图纸在浏览器全部 `ERR_CERT_DATE_INVALID` → AI 导入当前不可用，需运维续期（前端无法绕过）。
 - **UI（2026-12-08）**：右上视图开关合并为单张卡、一行 4 键（网格 / 图层 / 色号 / 标尺，约 255×38）；模板卡尺寸仅保留 29 / 52 / 104；导出图纸页眉 logo 右侧加粗标题「美旗星拼豆图纸」；导出弹窗改为「标题 + 标签条 + 双栏卡片」（左：输出 / 图纸标注 / 署名与水印，右：统计与色号图例），导入弹窗改为「左预览 + 右设置」（输出尺寸 / 配色 / AI 提示），≤720px 自动单列。
 - **进行中**：无阻塞项。`node test.js` 19 项 ALL PASS；`node build.js` 输出 304.2KB，`index.html` 实际 317,731 字节，且重建后 SHA1 与工作区完全一致（交付物与 `src/` 同步）；零控制台报错。
 - **本轮（2026-12-08）交接核对：审查 20 项逐条验证 + 文档纠偏**：
@@ -113,7 +113,7 @@
 - [ ] 导出图纸在 8K 分辨率下的内存/耗时验证；4K/8K 实际导出文件未人工打开检查。（中）
 - [x] 响应式布局（≤900px）移动端视口验证并重做为 MARD 参考站布局：红底品牌顶栏 + 图标化操作、左上 W/H 尺寸卡、右上视图开关卡（网格/色号/标尺/图层）、底部常驻色卡面板（可收起）、底部浮动 撤销/重做 + 适应窗口/色卡 FAB。（已用 390×844 触屏验证）
 - [ ] 正式登录：当前仅 mock-login（local 环境）。接正式微信扫码 SSO 需后端配合。（低）
-- [ ] 仓库清理：未跟踪的 `mobile-check.js`（硬编码 `file:///D:/%E5%BC%80%E5%8F%91/pixto/index.html`、带乱码选择器如 `[title^="鐢荤瑪"]`）要么并入 `test.js` 后删除，要么移入 `.gitignore`；`CODE_REVIEW.md` 应随整改一并提交作为审查记录。
+- [x] 仓库清理：删除一次性探针 `mobile-check.js`（硬编码 `file:///D:/%E5%BC%80%E5%8F%91/pixto/index.html` + 乱码选择器）与压缩工具产物 `_compress.txt`；`CODE_REVIEW.md` 已随整改提交；`dist/`、`pixto-deploy.zip`（与根 `index.html` 完全重复）已删除，部署说明改为根目录 `DEPLOY.md`，需要交付包时现场 `Compress-Archive`。
 - [ ] 色号卡选择（mard221/mard291）目前 UI 已提供下拉；如后端新增色号卡可动态读取（`getBeanPalettes`）。
 - 已完成：浮动选区拖动 / Shift 扩大选区 / 选区翻转填充、拼装模式侧栏、右键菜单对齐、顶栏"打开"接受 PNG、选区操作改基于可见合成图（活动层为空也能移动/复制）、剪切仅作用于活动层、水印参数错位、粘贴默认位置、画布 API 不再轮询。
 ## 6. 关键文件与上下文锚点（Key Files & Anchors）
@@ -136,7 +136,8 @@
 | `D:\开发\pixto\src\main.js` | 已完成 | 入口、快捷键、自动保存 |
 | `D:\开发\pixto\src\style.css` | 已完成 | 全部样式 |
 | `D:\开发\pixto\test.js` | 可选 | Playwright 回归测试（19 项，含形状草稿/九宫格/双击填充/Dock 拖拽/1280 与手机布局/空选区复制/畸形工程回落），`npm test` / `node test.js`；需本机 Chrome，不要 `npx playwright install` |
-| `D:\开发\pixto\CODE_REVIEW.md` | 未跟踪（37,979 字节） | 2026-12-06 代码审查报告（20 项 + 存疑点/通过项）；行号对应**修复前**快照，仅作整改依据 |
+| `D:\开发\pixto\CODE_REVIEW.md` | 已提交（37,979 字节） | 2026-12-06 代码审查报告（20 项 + 存疑点/通过项）；行号对应**修复前**快照，仅作整改依据 |
+| `D:\开发\pixto\DEPLOY.md` | 已提交 | 部署说明（静态托管/Nginx/OSS、部署后自检、服务器侧证书阻塞、更新流程） |
 | `D:\开发\pixto\ai-test.js` | 可选 | AI 链路浏览器端到端测试（真实服务器，**消耗 1 次生成次数**）：`node ai-test.js` |
 | `D:\开发\pixto\node_modules\`、`package.json` | 保留 | 仅 Playwright 本地验证用，运行交付物不需要 |
 
